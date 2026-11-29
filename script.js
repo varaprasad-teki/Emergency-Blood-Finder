@@ -1,295 +1,251 @@
-const STORAGE_KEY = "lifelink_donors";
-const EMERGENCY_KEY = "lifelink_emergencies";
+/* ==========================================================
+   LIFELINK AI — SUPABASE EDITION
+   ========================================================== */
 
-const DEFAULT_DONORS = [
-  {
-    id: 1,
-    name: "Aarav Kumar",
-    age: 29,
-    blood: "O+",
-    phone: "9876543210",
-    location: "Hyderabad",
-    latitude: 17.3850,
-    longitude: 78.4867,
-    availability: "available",
-    lastDonationDays: 40,
-    donationsCount: 6,
-    createdAt: Date.now()
-  },
-  {
-    id: 2,
-    name: "Meera Nair",
-    age: 31,
-    blood: "A+",
-    phone: "9123456780",
-    location: "Banjara Hills",
-    latitude: 17.4153,
-    longitude: 78.4387,
-    availability: "available",
-    lastDonationDays: 55,
-    donationsCount: 4,
-    createdAt: Date.now()
-  },
-  {
-    id: 3,
-    name: "Rohit Sharma",
-    age: 27,
-    blood: "B+",
-    phone: "9988776655",
-    location: "Secunderabad",
-    latitude: 17.4399,
-    longitude: 78.4983,
-    availability: "busy",
-    lastDonationDays: 20,
-    donationsCount: 3,
-    createdAt: Date.now()
-  }
-];
+// 1. ADD YOUR SUPABASE PROJECT DETAILS
+const SUPABASE_URL = "PASTE_YOUR_SUPABASE_PROJECT_URL";
+const SUPABASE_KEY = "PASTE_YOUR_SUPABASE_PUBLISHABLE_KEY";
 
-const DEFAULT_EMERGENCIES = [
-  {
-    id: 1,
-    patient: "Emergency ICU - Nizamabad",
-    bloodGroup: "O+",
-    location: "Nizamabad",
-    note: "Urgent surgery in progress",
-    createdAt: Date.now()
-  },
-  {
-    id: 2,
-    patient: "City Trauma Unit",
-    bloodGroup: "A+",
-    location: "Madhapur",
-    note: "Multiple accident victims",
-    createdAt: Date.now()
-  }
-];
+// Supabase client
+const supabaseClient = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY
+);
 
 let map;
 let markers = [];
 let mapLoaded = false;
+let donors = [];
+let emergencies = [];
 
-function loadDonors() {
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (!stored) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_DONORS));
-    return [...DEFAULT_DONORS];
+// ---------- HELPERS ----------
+
+function escapeHTML(value = "") {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[char]));
+}
+
+function showMessage(message) {
+  alert(message);
+}
+
+// ---------- DATABASE ----------
+
+async function loadDonors() {
+  const { data, error } = await supabaseClient
+    .from("donors")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Donor loading error:", error);
+    donors = [];
+    return [];
   }
 
-  try {
-    const parsed = JSON.parse(stored);
-    return Array.isArray(parsed) && parsed.length ? parsed : [...DEFAULT_DONORS];
-  } catch (error) {
-    return [...DEFAULT_DONORS];
+  donors = (data || []).map((d) => ({
+    id: d.id,
+    name: d.full_name,
+    phone: d.phone || "",
+    blood: d.blood_group,
+    location: [d.area, d.city].filter(Boolean).join(", "),
+    latitude: d.latitude,
+    longitude: d.longitude,
+    availability: d.available ? "available" : "unavailable",
+    lastDonationDate: d.last_donation_date,
+    createdAt: d.created_at
+  }));
+
+  return donors;
+}
+
+async function loadEmergencies() {
+  const { data, error } = await supabaseClient
+    .from("emergency_requests")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Emergency loading error:", error);
+    emergencies = [];
+    return [];
   }
+
+  emergencies = (data || []).map((e) => ({
+    id: e.id,
+    patient: e.patient_name,
+    bloodGroup: e.blood_group,
+    location: e.location,
+    note: e.notes || "",
+    createdAt: e.created_at
+  }));
+
+  return emergencies;
 }
 
-function loadEmergencies() {
-  const stored = localStorage.getItem(EMERGENCY_KEY);
-  if (!stored) {
-    localStorage.setItem(EMERGENCY_KEY, JSON.stringify(DEFAULT_EMERGENCIES));
-    return [...DEFAULT_EMERGENCIES];
-  }
+// ---------- DASHBOARD ----------
 
-  try {
-    const parsed = JSON.parse(stored);
-    return Array.isArray(parsed) && parsed.length ? parsed : [...DEFAULT_EMERGENCIES];
-  } catch (error) {
-    return [...DEFAULT_EMERGENCIES];
-  }
+async function renderStats() {
+  const donorData = await loadDonors();
+  const emergencyData = await loadEmergencies();
+
+  document.getElementById("totalDonorsStat").textContent = donorData.length;
+  document.getElementById("dashboardDonors").textContent = donorData.length;
+  document.getElementById("dashboardRequests").textContent = emergencyData.length;
+  document.getElementById("dashboardAlerts").textContent = emergencyData.length;
+  document.getElementById("alertsStat").textContent = emergencyData.length;
+
+  // Real lives-saved data is not tracked yet.
+  document.getElementById("livesSavedStat").textContent = "—";
+
+  document.getElementById("dashboardNearby").textContent =
+    donorData.filter((d) => d.availability === "available").length;
 }
 
-function saveDonors(donors) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(donors));
-}
+// ---------- EMERGENCY LIST ----------
 
-function saveEmergencies(emergencies) {
-  localStorage.setItem(EMERGENCY_KEY, JSON.stringify(emergencies));
-}
-
-function renderStats() {
-  const donors = loadDonors();
-  const emergencies = loadEmergencies();
-
-  document.getElementById("totalDonorsStat").textContent = donors.length;
-  document.getElementById("dashboardDonors").textContent = donors.length;
-  document.getElementById("dashboardRequests").textContent = donors.length + 12;
-  document.getElementById("dashboardAlerts").textContent = emergencies.length;
-  document.getElementById("alertsStat").textContent = emergencies.length;
-  document.getElementById("livesSavedStat").textContent = 18500 + donors.length * 18;
-  document.getElementById("dashboardNearby").textContent = donors.filter(d => d.availability === "available").length;
-}
-
-function renderEmergencyList() {
-  const emergencies = loadEmergencies();
+async function renderEmergencyList() {
+  const data = await loadEmergencies();
   const list = document.getElementById("emergencyList");
 
-  if (!emergencies.length) {
-    list.innerHTML = '<div class="alert-item"><strong>No emergency alerts</strong><p>All systems are stable.</p></div>';
+  if (!data.length) {
+    list.innerHTML = `
+      <div class="alert-item">
+        <strong>No emergency alerts</strong>
+        <p>No requests are currently listed.</p>
+      </div>`;
     return;
   }
 
-  list.innerHTML = emergencies
-    .slice(0, 4)
-    .map(
-      (e) => `
-        <div class="alert-item">
-          <strong>${e.patient}</strong>
-          <p><strong>Blood:</strong> ${e.bloodGroup} · <strong>Location:</strong> ${e.location}</p>
-          <p>${e.note}</p>
-        </div>
-      `
-    )
-    .join("");
+  list.innerHTML = data.slice(0, 4).map((e) => `
+    <div class="alert-item">
+      <strong>${escapeHTML(e.patient)}</strong>
+      <p><strong>Blood:</strong> ${escapeHTML(e.bloodGroup)}
+      · <strong>Location:</strong> ${escapeHTML(e.location)}</p>
+      <p>${escapeHTML(e.note)}</p>
+    </div>
+  `).join("");
 }
 
+// ---------- SEARCH RESULTS ----------
+
 function setStatusBadge(status) {
-  return `<span class="badge ${status}">${status}</span>`;
+  return `<span class="badge ${escapeHTML(status)}">${escapeHTML(status)}</span>`;
 }
 
 function renderSearchResults(results) {
-  const resultContainer = document.getElementById("result");
+  const container = document.getElementById("result");
 
   if (!results.length) {
-    resultContainer.innerHTML = `
+    container.innerHTML = `
       <div class="result-card">
         <strong>No donors found</strong>
         <div class="result-meta">
           <span>Try another blood group or location.</span>
         </div>
-      </div>
-    `;
+      </div>`;
     return;
   }
 
-  resultContainer.innerHTML = results
-    .map(
-      (donor) => `
-        <div class="result-card">
-          <strong>${donor.name}</strong>
-          <div class="result-meta">
-            <span>${donor.blood} · ${donor.age} yrs</span>
-            <span>${donor.location}</span>
-          </div>
-          <div class="result-meta">
-            <span>${donor.phone}</span>
-            <span>${donor.distanceKm ? donor.distanceKm.toFixed(1) + " km away" : "Location available"}</span>
-          </div>
-          <div class="result-meta">
-            <span>Donations: ${donor.donationsCount}</span>
-            ${setStatusBadge(donor.availability)}
-          </div>
-        </div>
-      `
-    )
-    .join("");
+  container.innerHTML = results.map((d) => `
+    <div class="result-card">
+      <strong>${escapeHTML(d.name)}</strong>
+      <div class="result-meta">
+        <span>${escapeHTML(d.blood)}</span>
+        <span>${escapeHTML(d.location || "Location unavailable")}</span>
+      </div>
+      <div class="result-meta">
+        <span>${escapeHTML(d.phone || "Contact unavailable")}</span>
+        <span>${Number.isFinite(d.distanceKm)
+          ? d.distanceKm.toFixed(1) + " km away"
+          : "Distance unavailable"}</span>
+      </div>
+      <div class="result-meta">
+        ${setStatusBadge(d.availability)}
+      </div>
+    </div>
+  `).join("");
 }
 
-function validateForm(fields) {
-  for (const field of fields) {
-    if (!field || field.trim() === "") {
-      return false;
-    }
-  }
-  return true;
-}
+// ---------- DISTANCE ----------
 
 function getDistanceKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
-  const dLat = (lat2 - lat1) * (Math.PI / 180);
-  const dLon = (lon2 - lon1) * (Math.PI / 180);
+  const rad = (n) => n * Math.PI / 180;
+
+  const dLat = rad(lat2 - lat1);
+  const dLon = rad(lon2 - lon1);
+
   const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) *
+    Math.sin(dLon / 2) ** 2;
 
-function isBloodCompatible(requestBlood, donorBlood) {
-  const compatibilityMap = {
-    "O-": ["O-"],
-    "O+": ["O-", "O+"],
-    "A-": ["A-", "O-"],
-    "A+": ["A-", "O-", "A+", "O+"],
-    "B-": ["B-", "O-"],
-    "B+": ["B-", "O-", "B+", "O+"],
-    "AB-": ["AB-", "A-", "B-", "O-"],
-    "AB+": ["AB-", "A-", "B-", "O-", "AB+", "A+", "B+", "O+"]
-  };
-
-  return compatibilityMap[donorBlood]?.includes(requestBlood) || false;
-}
-
-function donorRecommendationScore(donor) {
-  let score = 60;
-  if (donor.availability === "available") score += 18;
-  if (donor.lastDonationDays >= 90) score += 12;
-  if (donor.donationsCount >= 3) score += 10;
-  return Math.min(score, 99);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function findDonorsByQuery(filters = {}) {
-  const donors = loadDonors();
-  let results = donors.filter((donor) => {
-    const bloodMatch = !filters.blood || donor.blood === filters.blood;
-    const locationMatch = !filters.location || donor.location.toLowerCase().includes(filters.location.toLowerCase());
-    const availabilityMatch = !filters.availableOnly || donor.availability === "available";
-    return bloodMatch && locationMatch && availabilityMatch;
+  let results = donors.filter((d) => {
+    const bloodMatch = !filters.blood || d.blood === filters.blood;
+    const locationMatch = !filters.location ||
+      d.location.toLowerCase().includes(filters.location.toLowerCase());
+    const availableMatch = !filters.availableOnly ||
+      d.availability === "available";
+
+    return bloodMatch && locationMatch && availableMatch;
   });
 
   if (filters.nearMe && filters.userCoords) {
-    results = results
-      .map((donor) => {
-        const distance = donor.latitude && donor.longitude
-          ? getDistanceKm(filters.userCoords.latitude, filters.userCoords.longitude, donor.latitude, donor.longitude)
-          : Number.MAX_SAFE_INTEGER;
-        return { ...donor, distanceKm: distance };
-      })
-      .filter((donor) => donor.distanceKm <= 30)
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  } else if (filters.blood || filters.location) {
-    results = results.map((donor) => ({ ...donor, distanceKm: null }));
+    results = results.map((d) => {
+      const hasCoords = d.latitude != null && d.longitude != null;
+
+      return {
+        ...d,
+        distanceKm: hasCoords
+          ? getDistanceKm(
+              filters.userCoords.latitude,
+              filters.userCoords.longitude,
+              d.latitude,
+              d.longitude
+              )
+          : Infinity
+      };
+    })
+    .filter((d) => d.distanceKm <= 30)
+    .sort((a, b) => a.distanceKm - b.distanceKm);
   }
 
   return results;
 }
 
+// ---------- GOOGLE MAP ----------
+
 function initMap() {
   const mapContainer = document.getElementById("map");
   if (!mapContainer) return;
 
-  const key = window.GOOGLE_MAPS_API_KEY;
-  if (!key || key.includes("YOUR") || key === "demo") {
-    mapContainer.innerHTML = "<div style='display:grid;place-items:center;height:100%;color:#a6b1c6;'>Google Maps is unavailable because no valid API key is configured.</div>";
+  if (typeof google === "undefined" || !google.maps) {
+    mapContainer.innerHTML = `
+      <div style="display:grid;place-items:center;height:100%;color:#a6b1c6;">
+        Map is loading or unavailable.
+      </div>`;
     return;
   }
 
-  if (typeof google === "undefined" || !google.maps) {
-    mapContainer.innerHTML = "<div style='display:grid;place-items:center;height:100%;color:#a6b1c6;'>Loading Google Maps…</div>";
-    return;
-  }
+  if (mapLoaded) return;
 
   map = new google.maps.Map(mapContainer, {
-    center: { lat: 17.3850, lng: 78.4867 },
-    zoom: 11,
-    styles: [{
-      featureType: "all",
-      elementType: "geometry",
-      stylers: [{ color: "#1f2d3d" }]
-    }, {
-      featureType: "all",
-      elementType: "labels.text.fill",
-      stylers: [{ color: "#edf2ff" }]
-    }, {
-      featureType: "all",
-      elementType: "labels.text.stroke",
-      stylers: [{ color: "#0b1220" }]
-    }]
+    center: { lat: 17.6868, lng: 83.2185 },
+    zoom: 11
   });
 
   mapLoaded = true;
-  showMarkers(loadDonors().slice(0, 6));
+  showMarkers(donors.slice(0, 6));
 }
 
 function clearMarkers() {
@@ -297,39 +253,41 @@ function clearMarkers() {
   markers = [];
 }
 
-function showMarkers(donors) {
-  if (!map || !mapLoaded || !donors.length) return;
+function showMarkers(list) {
+  if (!map || !mapLoaded) return;
 
   clearMarkers();
 
-  donors.forEach((donor) => {
-    if (donor.latitude && donor.longitude) {
-      const marker = new google.maps.Marker({
-        map,
-        position: { lat: donor.latitude, lng: donor.longitude },
-        title: `${donor.name} - ${donor.blood}`,
-        icon: {
-          url: "https://maps.google.com/mapfiles/ms/icons/red-dot.png"
-        }
-      });
+  list.forEach((d) => {
+    if (d.latitude == null || d.longitude == null) return;
 
-      const infoWindow = new google.maps.InfoWindow({
-        content: `<div style="color:#111;padding:8px 10px;"><strong>${donor.name}</strong><br>${donor.blood} · ${donor.location}<br>${donor.availability}</div>`
-      });
+    const marker = new google.maps.Marker({
+      map,
+      position: { lat: Number(d.latitude), lng: Number(d.longitude) },
+      title: `${d.blood} donor`
+    });
 
-      marker.addListener("click", () => infoWindow.open({ anchor: marker, map }));
-      markers.push(marker);
-    }
+    const info = new google.maps.InfoWindow({
+      content: `<div><strong>${escapeHTML(d.blood)} donor</strong><br>${escapeHTML(d.location)}<br>${escapeHTML(d.availability)}</div>`
+    });
+
+    marker.addListener("click", () => info.open({ anchor: marker, map }));
+    markers.push(marker);
   });
 
-  if (donors[0]?.latitude && donors[0]?.longitude) {
-    map.setCenter({ lat: donors[0].latitude, lng: donors[0].longitude });
+  if (list.length && list[0].latitude != null && list[0].longitude != null) {
+    map.setCenter({
+      lat: Number(list[0].latitude),
+      lng: Number(list[0].longitude)
+    });
   }
 }
 
+// ---------- GPS ----------
+
 function getUserLocation(callback) {
   if (!navigator.geolocation) {
-    alert("Geolocation is not supported by this browser.");
+    showMessage("GPS is not supported on this device.");
     return;
   }
 
@@ -339,70 +297,97 @@ function getUserLocation(callback) {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude
       };
+
       document.getElementById("latitude").value = coords.latitude;
       document.getElementById("longitude").value = coords.longitude;
+
       callback(coords);
     },
-    () => {
-      alert("Location access was denied. Please enter coordinates manually.");
-    },
-    {
-      enableHighAccuracy: true,
-      timeout: 10000,
-      maximumAge: 0
-    }
+    () => showMessage("Location permission denied. Please try again."),
+    { enableHighAccuracy: true, timeout: 10000 }
   );
 }
 
-function handleRegistration(event) {
+// ---------- REGISTER DONOR ----------
+
+async function handleRegistration(event) {
   event.preventDefault();
 
-  const donor = {
-    id: Date.now(),
-    name: document.getElementById("name").value.trim(),
-    age: Number(document.getElementById("age").value),
-    blood: document.getElementById("bloodGroup").value,
-    phone: document.getElementById("phone").value.trim(),
-    location: document.getElementById("location").value.trim(),
-    latitude: parseFloat(document.getElementById("latitude").value) || null,
-    longitude: parseFloat(document.getElementById("longitude").value) || null,
-    availability: document.getElementById("availability").value,
-    lastDonationDays: Number(document.getElementById("lastDonationDays").value),
-    donationsCount: Number(document.getElementById("donationsCount").value),
-    createdAt: Date.now()
+  const name = document.getElementById("name").value.trim();
+  const age = Number(document.getElementById("age").value);
+  const blood = document.getElementById("bloodGroup").value;
+  const phone = document.getElementById("phone").value.trim();
+  const location = document.getElementById("location").value.trim();
+  const availability = document.getElementById("availability").value;
+  const lastDays = Number(document.getElementById("lastDonationDays").value);
+
+  const latitude = document.getElementById("latitude").value;
+  const longitude = document.getElementById("longitude").value;
+
+  if (!name || !blood || !phone || !location) {
+    showMessage("Please fill in all required donor details.");
+    return;
+  }
+
+  if (age < 18 || age > 65) {
+    showMessage("Donor age must be between 18 and 65 years.");
+    return;
+  }
+
+  const lastDonationDate = new Date();
+  lastDonationDate.setDate(lastDonationDate.getDate() - lastDays);
+
+  const payload = {
+    full_name: name,
+    phone: phone,
+    blood_group: blood,
+    city: location,
+    area: null,
+    latitude: latitude ? Number(latitude) : null,
+    longitude: longitude ? Number(longitude) : null,
+    available: availability === "available",
+    last_donation_date: lastDonationDate.toISOString().slice(0, 10)
   };
 
-  if (!validateForm([donor.name, donor.blood, donor.phone, donor.location])) {
-    alert("Please fill in all required donor details.");
+  const { error } = await supabaseClient
+    .from("donors")
+    .insert(payload);
+
+  if (error) {
+    console.error(error);
+    showMessage("Registration failed: " + error.message);
     return;
   }
 
-  if (donor.age < 18 || donor.age > 65) {
-    alert("Donor age must be between 18 and 65 years.");
-    return;
-  }
+  await loadDonors();
+  await renderStats();
 
-  const donors = loadDonors();
-  donors.push(donor);
-  saveDonors(donors);
+  renderSearchResults(findDonorsByQuery({ blood }));
 
-  renderStats();
-  renderSearchResults(findDonorsByQuery({ blood: donor.blood, location: donor.location }));
-  showMarkers(donors.slice(-6));
+  if (mapLoaded) showMarkers(donors.slice(0, 6));
+
   event.target.reset();
-  alert("Donor registered successfully.");
+  showMessage("Donor registered successfully!");
 }
 
-function handleSearch() {
+// ---------- SEARCH ----------
+
+async function handleSearch() {
+  await loadDonors();
+
   const blood = document.getElementById("searchBlood").value;
   const location = document.getElementById("searchLocation").value.trim();
+
   const results = findDonorsByQuery({ blood, location });
   renderSearchResults(results);
   showMarkers(results.slice(0, 6));
 }
 
-function handleNearMe() {
+async function handleNearMe() {
+  await loadDonors();
+
   const blood = document.getElementById("searchBlood").value;
+
   getUserLocation((coords) => {
     const results = findDonorsByQuery({
       blood,
@@ -416,48 +401,72 @@ function handleNearMe() {
   });
 }
 
-function handleEmergencyRequest(event) {
+// ---------- EMERGENCY REQUEST ----------
+
+async function handleEmergencyRequest(event) {
   event.preventDefault();
 
   const emergency = {
-    id: Date.now(),
-    patient: document.getElementById("requesterName").value.trim(),
-    bloodGroup: document.getElementById("requestBloodGroup").value,
+    patient_name: document.getElementById("requesterName").value.trim(),
+    blood_group: document.getElementById("requestBloodGroup").value,
     location: document.getElementById("requestLocation").value.trim(),
-    note: document.getElementById("requestNotes").value.trim() || "Immediate support required",
-    createdAt: Date.now()
+    notes: document.getElementById("requestNotes").value.trim() ||
+      "Immediate support required"
   };
 
-  if (!validateForm([emergency.patient, emergency.bloodGroup, emergency.location])) {
-    alert("Please complete all emergency request details.");
+  if (!emergency.patient_name || !emergency.blood_group || !emergency.location) {
+    showMessage("Please complete all emergency request details.");
     return;
   }
 
-  const emergencies = loadEmergencies();
-  emergencies.unshift(emergency);
-  saveEmergencies(emergencies);
-  renderEmergencyList();
-  renderStats();
+  const { error } = await supabaseClient
+    .from("emergency_requests")
+    .insert(emergency);
+
+  if (error) {
+    console.error(error);
+    showMessage("Emergency request failed: " + error.message);
+    return;
+  }
+
+  await renderEmergencyList();
+  await renderStats();
 
   event.target.reset();
-  alert("Emergency blood alert broadcast successfully.");
+  showMessage("Emergency request submitted!");
 }
+
+// ---------- EVENTS ----------
 
 function registerEventHandlers() {
-  document.getElementById("registerForm").addEventListener("submit", handleRegistration);
-  document.getElementById("searchBtn").addEventListener("click", handleSearch);
-  document.getElementById("nearMeBtn").addEventListener("click", handleNearMe);
-  document.getElementById("locateBtn").addEventListener("click", () => {
-    getUserLocation(() => {});
-  });
-  document.getElementById("emergencyForm").addEventListener("submit", handleEmergencyRequest);
+  document.getElementById("registerForm")
+    .addEventListener("submit", handleRegistration);
+
+  document.getElementById("searchBtn")
+    .addEventListener("click", handleSearch);
+
+  document.getElementById("nearMeBtn")
+    .addEventListener("click", handleNearMe);
+
+  document.getElementById("locateBtn")
+    .addEventListener("click", () => getUserLocation(() => {}));
+
+  document.getElementById("emergencyForm")
+    .addEventListener("submit", handleEmergencyRequest);
 }
 
-function bootstrap() {
+// ---------- START ----------
+
+async function bootstrap() {
+  registerEventHandlers();
+
+  await loadDonors();
+  await loadEmergencies();
+
   renderStats();
   renderEmergencyList();
-  renderSearchResults(loadDonors().slice(0, 3));
-  registerEventHandlers();
+  renderSearchResults(donors.slice(0, 3));
+
   initMap();
 }
 

@@ -3,8 +3,8 @@
    ========================================================== */
 
 // 1. ADD YOUR SUPABASE PROJECT DETAILS
-const SUPABASE_URL = "PASTE_YOUR_SUPABASE_PROJECT_URL";
-const SUPABASE_KEY = "PASTE_YOUR_SUPABASE_PUBLISHABLE_KEY";
+const SUPABASE_URL = "https://ynxfzuoittojnsynoihe.supabase.co";
+const SUPABASE_KEY = "sb_publishable_y1JiwGQ8_Q_2uh9uiyV8OQ_5IEUBzUx";
 
 // Supabase client
 const supabaseClient = window.supabase.createClient(

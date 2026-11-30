@@ -13,8 +13,14 @@
 
   <link rel="stylesheet" href="style.css" />
 
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <!-- Leaflet Map -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
 </head>
+
 <body>
   <div class="page-shell">
 
@@ -45,7 +51,9 @@
       <section class="hero" id="home">
         <div class="hero-copy">
           <span class="eyebrow">24/7 lifesaving network</span>
+
           <h1>Save lives instantly with AI-powered blood matching.</h1>
+
           <p>
             Connect donors, hospitals, and emergency teams in real time with
             location-aware matching and instant donor discovery.
@@ -61,10 +69,12 @@
               <strong id="totalDonorsStat">0</strong>
               <span>Donors</span>
             </div>
+
             <div>
               <strong id="livesSavedStat">0</strong>
               <span>Lives Saved</span>
             </div>
+
             <div>
               <strong id="alertsStat">0</strong>
               <span>Emergencies</span>
@@ -100,6 +110,7 @@
         </div>
 
         <div class="stats-grid">
+
           <article class="stat-card glass">
             <div class="stat-icon">💉</div>
             <div>
@@ -131,6 +142,7 @@
               <span>Nearby donors</span>
             </div>
           </article>
+
         </div>
       </section>
 
@@ -139,21 +151,34 @@
 
         <!-- DONOR REGISTRATION -->
         <div class="panel glass" id="donate">
+
           <div class="section-heading compact">
             <span class="eyebrow">Registration</span>
             <h2>Donor registration</h2>
           </div>
 
           <form id="registerForm" novalidate>
+
             <div class="input-row">
               <label>
                 Full name
-                <input type="text" id="name" placeholder="Enter donor name" required />
+                <input
+                  type="text"
+                  id="name"
+                  placeholder="Enter donor name"
+                  required
+                />
               </label>
 
               <label>
                 Age
-                <input type="number" id="age" min="18" max="65" required />
+                <input
+                  type="number"
+                  id="age"
+                  min="18"
+                  max="65"
+                  required
+                />
               </label>
             </div>
 
@@ -186,33 +211,69 @@
             <div class="input-row">
               <label>
                 Phone
-                <input type="tel" id="phone" placeholder="Phone number" required />
+                <input
+                  type="tel"
+                  id="phone"
+                  placeholder="Phone number"
+                  required
+                />
               </label>
 
               <label>
                 Last donation (days ago)
-                <input type="number" id="lastDonationDays" min="0" value="120" required />
+                <input
+                  type="number"
+                  id="lastDonationDays"
+                  min="0"
+                  value="120"
+                  required
+                />
               </label>
             </div>
 
             <div class="input-row">
               <label>
                 Location
-                <input type="text" id="location" placeholder="City or area" required />
+                <input
+                  type="text"
+                  id="location"
+                  placeholder="City or area"
+                  required
+                />
               </label>
 
               <label>
                 Donations count
-                <input type="number" id="donationsCount" min="0" value="1" required />
+                <input
+                  type="number"
+                  id="donationsCount"
+                  min="0"
+                  value="1"
+                  required
+                />
               </label>
             </div>
 
             <!-- GPS LOCATION -->
             <div class="location-detection">
-              <input type="hidden" id="latitude" name="latitude" />
-              <input type="hidden" id="longitude" name="longitude" />
 
-              <button type="button" class="secondary-btn inline" id="locateBtn">
+              <input
+                type="hidden"
+                id="latitude"
+                name="latitude"
+              />
+
+              <input
+                type="hidden"
+                id="longitude"
+                name="longitude"
+              />
+
+              <button
+                type="button"
+                class="secondary-btn inline"
+                id="locateBtn"
+              >
                 📍 Detect My Location
               </button>
 
@@ -226,17 +287,20 @@
                 Register donor
               </button>
             </div>
+
           </form>
         </div>
 
         <!-- BLOOD SEARCH -->
         <div class="panel glass" id="find-blood">
+
           <div class="section-heading compact">
             <span class="eyebrow">Discovery</span>
             <h2>Blood donor search</h2>
           </div>
 
           <div class="search-grid">
+
             <label>
               Blood group
               <select id="searchBlood">
@@ -254,22 +318,38 @@
 
             <label>
               Location
-              <input type="text" id="searchLocation" placeholder="Search location" />
+              <input
+                type="text"
+                id="searchLocation"
+                placeholder="Search location"
+              />
             </label>
+
           </div>
 
           <div class="form-actions search-actions">
-            <button type="button" class="primary-btn inline" id="searchBtn">
+
+            <button
+              type="button"
+              class="primary-btn inline"
+              id="searchBtn"
+            >
               Search donors
             </button>
 
-            <button type="button" class="secondary-btn inline" id="nearMeBtn">
+            <button
+              type="button"
+              class="secondary-btn inline"
+              id="nearMeBtn"
+            >
               Find donors near me
             </button>
+
           </div>
 
           <div id="result" class="results-panel"></div>
         </div>
+
       </section>
 
       <!-- EMERGENCY + MAP -->
@@ -277,15 +357,22 @@
 
         <!-- EMERGENCY REQUEST -->
         <div class="panel glass" id="emergency">
+
           <div class="section-heading compact">
             <span class="eyebrow">Emergency</span>
             <h2>Emergency blood request</h2>
           </div>
 
           <form id="emergencyForm" novalidate>
+
             <label>
               Patient name
-              <input type="text" id="requesterName" placeholder="Patient or contact" required />
+              <input
+                type="text"
+                id="requesterName"
+                placeholder="Patient or contact"
+                required
+              />
             </label>
 
             <label>
@@ -305,22 +392,33 @@
 
             <label>
               Location
-              <input type="text" id="requestLocation" placeholder="Emergency location" required />
+              <input
+                type="text"
+                id="requestLocation"
+                placeholder="Emergency location"
+                required
+              />
             </label>
 
             <label>
               Notes
-              <textarea id="requestNotes" rows="3" placeholder="Urgency and patient details"></textarea>
+              <textarea
+                id="requestNotes"
+                rows="3"
+                placeholder="Urgency and patient details"
+              ></textarea>
             </label>
 
             <button type="submit" class="primary-btn inline">
               Broadcast alert
             </button>
+
           </form>
         </div>
 
         <!-- NEAREST DONOR MAP -->
         <div class="panel glass maps-panel">
+
           <div class="section-heading compact">
             <span class="eyebrow">Live map</span>
             <h2>Nearest donor map</h2>
@@ -330,12 +428,21 @@
             Find available blood donors near your current location or search for a village/town.
           </p>
 
+          <!-- MAP CONTROLS -->
           <div class="map-controls">
-            <button type="button" class="secondary-btn inline" id="mapLocateBtn">
+
+            <button
+              type="button"
+              class="secondary-btn inline"
+              id="mapLocateBtn"
+            >
               📍 Use My Location
             </button>
 
-            <select id="mapBloodGroup" aria-label="Filter donors by blood group">
+            <select
+              id="mapBloodGroup"
+              aria-label="Filter donors by blood group"
+            >
               <option value="">All blood groups</option>
               <option>A+</option>
               <option>A-</option>
@@ -346,55 +453,91 @@
               <option>AB+</option>
               <option>AB-</option>
             </select>
+
           </div>
 
-          <!-- MANUAL LOCATION SEARCH -->
+          <!-- LOCATION SEARCH + AUTOCOMPLETE -->
           <div class="map-controls manual-location-controls">
-            <input
-              type="search"
-              id="manualLocationInput"
-              placeholder="Search village, town or city (e.g. Anakapalle)"
-              aria-label="Search village, town or city"
-            />
 
-            <button type="button" class="primary-btn inline" id="manualLocationBtn">
+            <div class="location-search-wrapper">
+
+              <input
+                type="search"
+                id="manualLocationInput"
+                placeholder="Search village, town, city or place..."
+                aria-label="Search village, town, city or place"
+                autocomplete="off"
+              />
+
+              <!-- LOCATION SUGGESTIONS DROPDOWN -->
+              <div
+                id="locationSuggestions"
+                class="location-suggestions"
+                role="listbox"
+                aria-label="Location suggestions"
+              ></div>
+
+            </div>
+
+            <button
+              type="button"
+              class="primary-btn inline"
+              id="manualLocationBtn"
+            >
               Search Location
             </button>
+
           </div>
 
+          <!-- LOCATION SEARCH STATUS -->
           <p id="manualLocationStatus" aria-live="polite">
-            Enter a village or town to search the map manually.
+            Search your village or town to find its location.
           </p>
 
+          <!-- MAP STATUS -->
           <p id="mapStatus" aria-live="polite">
             Select your location to discover nearby donors.
           </p>
 
-          <div id="map" role="region" aria-label="Map showing nearby blood donors"></div>
+          <!-- LEAFLET MAP -->
+          <div
+            id="map"
+            role="region"
+            aria-label="Map showing nearby blood donors"
+          ></div>
 
+          <!-- NEAREST DONOR RESULTS -->
           <div id="nearbyDonorList" class="results-panel"></div>
+
         </div>
+
       </section>
 
       <!-- ALERTS + HOSPITALS -->
       <section class="bottom-grid">
 
+        <!-- EMERGENCY ALERTS -->
         <div class="panel glass">
+
           <div class="section-heading compact">
             <span class="eyebrow">Alerts</span>
             <h2>Active emergency alerts</h2>
           </div>
 
           <div id="emergencyList" class="list-stack"></div>
+
         </div>
 
+        <!-- HOSPITALS -->
         <div class="panel glass">
+
           <div class="section-heading compact">
             <span class="eyebrow">Network</span>
             <h2>Nearby hospitals</h2>
           </div>
 
           <div class="hospital-list">
+
             <div class="hospital-item">
               <div>
                 <strong>CityCare Hospital</strong>
@@ -418,8 +561,10 @@
               </div>
               <span class="status live">Live</span>
             </div>
+
           </div>
         </div>
+
       </section>
 
     </main>
@@ -431,7 +576,8 @@
   <!-- LEAFLET -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <!-- MAIN JS -->
+  <!-- MAIN JAVASCRIPT -->
   <script src="script.js"></script>
+
 </body>
 </html>

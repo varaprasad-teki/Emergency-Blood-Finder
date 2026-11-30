@@ -1,5 +1,5 @@
 /* ==========================================================
-   LIFELINK AI — SUPABASE + AUTOMATIC GPS + LEAFLET MAP
+   LIFELINK AI — SUPABASE + GPS + MANUAL LOCATION SEARCH
    ========================================================== */
 
 // 1. SUPABASE CONFIGURATION
@@ -16,11 +16,12 @@ let map = null;
 let markers = [];
 let userMarker = null;
 let userCoords = null;
-
 let donors = [];
 let emergencies = [];
+let selectedMapPlace = "";
 
 const MAX_DISTANCE_KM = 30;
+
 
 // ---------- HELPERS ----------
 
@@ -45,12 +46,19 @@ function setText(id, value) {
 
 function hasValidCoordinates(donor) {
   return (
+    donor.latitude !== null &&
+    donor.longitude !== null &&
+    donor.latitude !== undefined &&
+    donor.longitude !== undefined &&
     Number.isFinite(Number(donor.latitude)) &&
     Number.isFinite(Number(donor.longitude)) &&
-    donor.latitude !== null &&
-    donor.longitude !== null
+    Number(donor.latitude) >= -90 &&
+    Number(donor.latitude) <= 90 &&
+    Number(donor.longitude) >= -180 &&
+    Number(donor.longitude) <= 180
   );
 }
+
 
 // ---------- DATABASE ----------
 
@@ -106,6 +114,7 @@ async function loadEmergencies() {
   return emergencies;
 }
 
+
 // ---------- DASHBOARD ----------
 
 async function renderStats() {
@@ -125,6 +134,7 @@ async function renderStats() {
     donorData.filter(d => d.availability === "available").length
   );
 }
+
 
 // ---------- EMERGENCY LIST ----------
 
@@ -155,6 +165,7 @@ async function renderEmergencyList() {
   `).join("");
 }
 
+
 // ---------- DISTANCE CALCULATION ----------
 
 function getDistanceKm(lat1, lon1, lat2, lon2) {
@@ -176,16 +187,17 @@ function getDistanceKm(lat1, lon1, lat2, lon2) {
   );
 }
 
+
 // ---------- GPS LOCATION ----------
 
 function getUserLocation(callback) {
   if (!navigator.geolocation) {
-    showMessage("GPS is not supported on this device.");
+    showMessage("Location is not supported on this device.");
     return;
   }
 
   if (!window.isSecureContext) {
-    showMessage("Please open the website using HTTPS to use GPS.");
+    showMessage("Please open the website using HTTPS to use location.");
     return;
   }
 
@@ -193,35 +205,60 @@ function getUserLocation(callback) {
     position => {
       const coords = {
         latitude: position.coords.latitude,
-        longitude: position.coords.longitude
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy
       };
+
+      if (coords.accuracy > 10000) {
+        const proceed = confirm(
+          `Your location is approximate (accuracy about ${(coords.accuracy / 1000).toFixed(1)} km). You can search your village/town manually instead. Continue with approximate location?`
+        );
+
+        if (!proceed) {
+          setText(
+            "mapStatus",
+            "Location accuracy is low. Search your village or town manually."
+          );
+          setText(
+            "manualLocationStatus",
+            "Please enter your village or town name below."
+          );
+          return;
+        }
+      }
 
       callback(coords);
     },
 
     error => {
-      console.error("GPS error:", error);
+      console.error("Location error:", error);
 
       let message = "Unable to detect your location.";
 
       if (error.code === 1) {
         message = "Location permission denied. Please allow location access.";
       } else if (error.code === 2) {
-        message = "Your location is unavailable. Please enable GPS.";
+        message = "Your location is unavailable. Please enable location services.";
       } else if (error.code === 3) {
         message = "Location request timed out. Please try again.";
       }
 
       showMessage(message);
+
+      setText(
+        "manualLocationStatus",
+        "You can search your village or town instead."
+      );
     },
 
     {
       enableHighAccuracy: true,
       timeout: 20000,
-      maximumAge: 60000
+      maximumAge: 0
     }
   );
 }
+
 
 // ---------- DONOR LOCATION DETECTION ----------
 
@@ -230,24 +267,28 @@ function handleDonorLocation() {
   const status = document.getElementById("locationStatus");
 
   if (button) button.disabled = true;
-  if (status) status.textContent = "Detecting your location...";
+
+  if (status) {
+    status.textContent = "Detecting your location...";
+  }
 
   getUserLocation(coords => {
     document.getElementById("latitude").value = coords.latitude;
     document.getElementById("longitude").value = coords.longitude;
 
     if (status) {
-      status.textContent = "✓ Location detected successfully!";
+      status.textContent =
+        `Location detected (accuracy ~${Math.round(coords.accuracy)} m).`;
     }
 
     if (button) button.disabled = false;
   });
 
-  // Re-enable button if GPS fails.
   setTimeout(() => {
     if (button) button.disabled = false;
   }, 21000);
 }
+
 
 // ---------- DONOR REGISTRATION ----------
 
@@ -260,6 +301,7 @@ async function handleRegistration(event) {
   const phone = document.getElementById("phone").value.trim();
   const location = document.getElementById("location").value.trim();
   const availability = document.getElementById("availability").value;
+
   const lastDays = Number(
     document.getElementById("lastDonationDays").value
   );
@@ -288,7 +330,9 @@ async function handleRegistration(event) {
   }
 
   const lastDonationDate = new Date();
-  lastDonationDate.setDate(lastDonationDate.getDate() - lastDays);
+  lastDonationDate.setDate(
+    lastDonationDate.getDate() - lastDays
+  );
 
   const payload = {
     full_name: name,
@@ -336,6 +380,7 @@ async function handleRegistration(event) {
   showMessage("Donor registered successfully!");
 }
 
+
 // ---------- DONOR SEARCH ----------
 
 function findDonorsByQuery(filters = {}) {
@@ -345,7 +390,7 @@ function findDonorsByQuery(filters = {}) {
 
     const locationMatch =
       !filters.location ||
-      d.location.toLowerCase().includes(
+      (d.location || "").toLowerCase().includes(
         filters.location.toLowerCase()
       );
 
@@ -357,29 +402,25 @@ function findDonorsByQuery(filters = {}) {
   });
 
   if (filters.nearMe && filters.userCoords) {
-    results = results.map(d => {
-      const valid = hasValidCoordinates(d);
-
-      return {
+    results = results
+      .map(d => ({
         ...d,
-        distanceKm: valid
+        distanceKm: hasValidCoordinates(d)
           ? getDistanceKm(
               filters.userCoords.latitude,
-              filters.userCoords.longitude,
-              Number(d.latitude),
-              Number(d.longitude)
-            )
+                filters.userCoords.longitude,
+                Number(d.latitude),
+                Number(d.longitude)
+              )
           : Infinity
-      };
-    });
-
-    results = results
+      }))
       .filter(d => d.distanceKm <= MAX_DISTANCE_KM)
       .sort((a, b) => a.distanceKm - b.distanceKm);
   }
 
   return results;
 }
+
 
 // ---------- SEARCH RESULT DISPLAY ----------
 
@@ -416,9 +457,11 @@ function renderSearchResults(results) {
       </div>
 
       <div class="result-meta">
-        <span>${Number.isFinite(d.distanceKm)
-          ? d.distanceKm.toFixed(1) + " km away"
-          : "Distance unavailable"}</span>
+        <span>
+          ${Number.isFinite(d.distanceKm)
+            ? d.distanceKm.toFixed(1) + " km away"
+            : "Distance unavailable"}
+        </span>
       </div>
 
       <div class="result-meta">
@@ -453,6 +496,7 @@ async function handleNearMe() {
 
   getUserLocation(async coords => {
     userCoords = coords;
+    selectedMapPlace = "";
 
     await loadDonors();
 
@@ -476,7 +520,8 @@ async function handleNearMe() {
   }, 21000);
 }
 
-// ---------- LEAFLET MAP INITIALIZATION ----------
+
+// ---------- MAP INITIALIZATION ----------
 
 function initMap() {
   const mapContainer = document.getElementById("map");
@@ -501,11 +546,12 @@ function initMap() {
 
   setText(
     "mapStatus",
-    "Map ready. Use My Location to find nearby donors."
+    "Map ready. Use GPS or search your village/town."
   );
 
   setTimeout(() => map.invalidateSize(), 300);
 }
+
 
 // ---------- CLEAR DONOR MARKERS ----------
 
@@ -514,9 +560,10 @@ function clearMarkers() {
   markers = [];
 }
 
-// ---------- USER LOCATION ON MAP ----------
 
-function showUserLocation(coords) {
+// ---------- USER LOCATION MARKER ----------
+
+function showUserLocation(coords, label = "Selected location") {
   if (!map) return;
 
   const position = [
@@ -536,10 +583,10 @@ function showUserLocation(coords) {
     fillOpacity: 1
   }).addTo(map);
 
-  userMarker.bindPopup("Your current location");
-
+  userMarker.bindPopup(escapeHTML(label));
   map.setView(position, 13);
 }
+
 
 // ---------- NEAREST DONOR MAP ----------
 
@@ -551,7 +598,7 @@ function updateDonorMap() {
   if (!userCoords) {
     setText(
       "mapStatus",
-      "Use My Location to find nearby donors."
+      "Use My Location or search your village/town to find donors."
     );
     return;
   }
@@ -577,7 +624,10 @@ function updateDonorMap() {
     .filter(d => d.distanceKm <= MAX_DISTANCE_KM)
     .sort((a, b) => a.distanceKm - b.distanceKm);
 
-  showUserLocation(userCoords);
+  showUserLocation(
+    userCoords,
+    selectedMapPlace || "Your current location"
+  );
 
   nearby.forEach(d => {
     const marker = L.circleMarker(
@@ -605,10 +655,11 @@ function updateDonorMap() {
   setText(
     "mapStatus",
     nearby.length
-      ? `${nearby.length} available donor(s) found within ${MAX_DISTANCE_KM} km.`
-      : `No available donors found within ${MAX_DISTANCE_KM} km.`
+      ? `${nearby.length} available donor(s) found within ${MAX_DISTANCE_KM} km of ${selectedMapPlace || "your location"}.`
+      : `No available donors found within ${MAX_DISTANCE_KM} km of ${selectedMapPlace || "your location"}.`
   );
 }
+
 
 // ---------- NEARBY DONOR LIST ----------
 
@@ -621,7 +672,7 @@ function renderNearbyDonorList(results) {
     container.innerHTML = `
       <div class="result-card">
         <strong>No nearby donors found</strong>
-        <p>Try another blood group or search again later.</p>
+        <p>Try another blood group or search a different area.</p>
       </div>`;
     return;
   }
@@ -642,6 +693,96 @@ function renderNearbyDonorList(results) {
   `).join("");
 }
 
+
+// ---------- MANUAL LOCATION SEARCH ----------
+
+async function handleManualLocationSearch() {
+  const input = document.getElementById("manualLocationInput");
+  const button = document.getElementById("manualLocationBtn");
+  const status = document.getElementById("manualLocationStatus");
+
+  const query = input?.value.trim();
+
+  if (!query) {
+    if (status) {
+      status.textContent = "Please enter a village, town or city name.";
+    }
+    input?.focus();
+    return;
+  }
+
+  if (button) button.disabled = true;
+
+  if (status) {
+    status.textContent = "Searching for this place...";
+  }
+
+  try {
+    const url =
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(query)}, Andhra Pradesh, India`;
+
+    const response = await fetch(url, {
+      headers: {
+        Accept: "application/json"
+      }
+    });
+
+    if (!response.ok) {
+      throw new Error("Location search service temporarily unavailable.");
+    }
+
+    const places = await response.json();
+
+    if (!places.length) {
+      if (status) {
+        status.textContent =
+          "Place not found. Try another spelling or add a nearby town/district.";
+      }
+      return;
+    }
+
+    const place = places[0];
+
+    const coords = {
+      latitude: Number(place.lat),
+      longitude: Number(place.lon)
+    };
+
+    if (
+      !Number.isFinite(coords.latitude) ||
+      !Number.isFinite(coords.longitude)
+    ) {
+      throw new Error("Invalid location coordinates received.");
+    }
+
+    userCoords = coords;
+
+    selectedMapPlace = place.display_name
+      .split(",")
+      .slice(0, 3)
+      .join(", ");
+
+    await loadDonors();
+    updateDonorMap();
+
+    if (status) {
+      status.textContent = `Map moved to: ${place.display_name}`;
+    }
+
+  } catch (error) {
+    console.error("Location search error:", error);
+
+    if (status) {
+      status.textContent =
+        error.message || "Could not search location. Please try again.";
+    }
+
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+
 // ---------- MAP LOCATION BUTTON ----------
 
 async function handleMapLocation() {
@@ -653,10 +794,15 @@ async function handleMapLocation() {
 
   getUserLocation(async coords => {
     userCoords = coords;
+    selectedMapPlace = "";
 
     await loadDonors();
-
     updateDonorMap();
+
+    setText(
+      "manualLocationStatus",
+      "GPS location selected. You can also search a village/town."
+    );
 
     if (button) button.disabled = false;
   });
@@ -665,6 +811,7 @@ async function handleMapLocation() {
     if (button) button.disabled = false;
   }, 21000);
 }
+
 
 // ---------- EMERGENCY REQUEST ----------
 
@@ -706,6 +853,7 @@ async function handleEmergencyRequest(event) {
   showMessage("Emergency request submitted!");
 }
 
+
 // ---------- EVENT HANDLERS ----------
 
 function registerEventHandlers() {
@@ -724,6 +872,17 @@ function registerEventHandlers() {
   document.getElementById("mapLocateBtn")
     ?.addEventListener("click", handleMapLocation);
 
+  document.getElementById("manualLocationBtn")
+    ?.addEventListener("click", handleManualLocationSearch);
+
+  document.getElementById("manualLocationInput")
+    ?.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleManualLocationSearch();
+      }
+    });
+
   document.getElementById("mapBloodGroup")
     ?.addEventListener("change", updateDonorMap);
 
@@ -731,11 +890,11 @@ function registerEventHandlers() {
     ?.addEventListener("submit", handleEmergencyRequest);
 }
 
+
 // ---------- APPLICATION START ----------
 
 async function bootstrap() {
   registerEventHandlers();
-
   initMap();
 
   await loadDonors();

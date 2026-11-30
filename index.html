@@ -234,12 +234,21 @@
             <div class="input-row">
               <label>
                 Location
-                <input
-                  type="text"
-                  id="location"
-                  placeholder="City or area"
-                  required
-                />
+                <div class="location-search-wrapper registration-location-wrapper">
+                  <input
+                    type="text"
+                    id="location"
+                    placeholder="Search village, town or city..."
+                    autocomplete="off"
+                    required
+                  />
+                  <div
+                    id="registrationLocationSuggestions"
+                    class="location-suggestions"
+                    role="listbox"
+                    aria-label="Registration location suggestions"
+                  ></div>
+                </div>
               </label>
 
               <label>

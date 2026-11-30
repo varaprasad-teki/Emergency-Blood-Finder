@@ -21,6 +21,11 @@ let donors = [];
 let emergencies = [];
 let selectedMapPlace = "";
 
+let registrationAutocompleteTimer = null;
+let registrationAutocompleteController = null;
+let registrationSuggestions = [];
+let registrationSelectedSuggestionIndex = -1;
+
 let autocompleteTimer = null;
 let autocompleteController = null;
 let selectedSuggestionIndex = -1;
@@ -271,26 +276,70 @@ function getUserLocation(callback) {
 // DONOR LOCATION
 // ==========================================================
 
-function handleDonorLocation() {
+async function handleDonorLocation() {
   const button = document.getElementById("locateBtn");
   const status = document.getElementById("locationStatus");
+  const locationInput = document.getElementById("location");
 
   if (button) button.disabled = true;
   if (status) status.textContent = "Detecting your location...";
 
-  getUserLocation(coords => {
+  getUserLocation(async coords => {
     const latInput = document.getElementById("latitude");
     const lonInput = document.getElementById("longitude");
 
     if (latInput) latInput.value = coords.latitude;
     if (lonInput) lonInput.value = coords.longitude;
 
-    if (status) {
-      status.textContent =
-        `Location detected (accuracy ~${Math.round(coords.accuracy)} m).`;
-    }
+    if (status) status.textContent = "Finding your location name...";
 
-    if (button) button.disabled = false;
+    try {
+      const url = new URL("https://api.geoapify.com/v1/geocode/reverse");
+      url.searchParams.set("lat", coords.latitude);
+      url.searchParams.set("lon", coords.longitude);
+      url.searchParams.set("format", "json");
+      url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
+
+      const response = await fetch(url.toString());
+
+      if (!response.ok) {
+        throw new Error("Reverse geocoding failed");
+      }
+
+      const data = await response.json();
+      const place = data.results?.[0];
+
+      if (place && locationInput) {
+        const placeName =
+          place.city ||
+          place.town ||
+          place.village ||
+          place.suburb ||
+          place.name ||
+          place.formatted ||
+          "";
+
+        locationInput.value = placeName;
+
+        if (status) {
+          status.textContent =
+            "Location detected: " + placeName +
+            " (accuracy ~" + Math.round(coords.accuracy) + " m).";
+        }
+      } else if (status) {
+        status.textContent =
+          "GPS detected. Please enter your village or town name.";
+      }
+    } catch (error) {
+      console.error("Reverse geocoding error:", error);
+
+      if (status) {
+        status.textContent =
+          "GPS detected, but location name unavailable. Enter it manually.";
+      }
+    } finally {
+      if (button) button.disabled = false;
+    }
   });
 
   setTimeout(() => {
@@ -680,6 +729,223 @@ function renderNearbyDonorList(results) {
 
 
 // ==========================================================
+// REGISTRATION LOCATION AUTOCOMPLETE
+// ==========================================================
+
+function hideRegistrationSuggestions() {
+  const box = document.getElementById("registrationLocationSuggestions");
+  if (!box) return;
+
+  box.classList.remove("show");
+  box.innerHTML = "";
+  registrationSuggestions = [];
+  registrationSelectedSuggestionIndex = -1;
+}
+
+function handleRegistrationLocationInput() {
+  const input = document.getElementById("location");
+  if (!input) return;
+
+  const query = input.value.trim();
+  const latitudeInput = document.getElementById("latitude");
+  const longitudeInput = document.getElementById("longitude");
+
+  if (latitudeInput) latitudeInput.value = "";
+  if (longitudeInput) longitudeInput.value = "";
+
+  setText("locationStatus", "Select a location suggestion or detect GPS.");
+  hideRegistrationSuggestions();
+
+  if (registrationAutocompleteTimer) {
+    clearTimeout(registrationAutocompleteTimer);
+  }
+
+  if (registrationAutocompleteController) {
+    registrationAutocompleteController.abort();
+  }
+
+  if (query.length < 2) return;
+
+  registrationAutocompleteTimer = setTimeout(() => {
+    fetchRegistrationSuggestions(query);
+  }, 350);
+}
+
+async function fetchRegistrationSuggestions(query) {
+  if (registrationAutocompleteController) {
+    registrationAutocompleteController.abort();
+  }
+
+  const controller = new AbortController();
+  registrationAutocompleteController = controller;
+
+  const box = document.getElementById("registrationLocationSuggestions");
+  if (!box) return;
+
+  box.innerHTML =
+    '<div class="location-suggestion-empty">Searching locations...</div>';
+  box.classList.add("show");
+
+  try {
+    const url = new URL("https://api.geoapify.com/v1/geocode/autocomplete");
+    url.searchParams.set("text", query);
+    url.searchParams.set("limit", "8");
+    url.searchParams.set("format", "geojson");
+    url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
+
+    const response = await fetch(url.toString(), { signal: controller.signal });
+
+    if (!response.ok) {
+      throw new Error("Location search service unavailable.");
+    }
+
+    const data = await response.json();
+    renderRegistrationSuggestions(data.features || []);
+  } catch (error) {
+    if (error.name === "AbortError") return;
+
+    console.error("Registration autocomplete error:", error);
+    box.innerHTML =
+      '<div class="location-suggestion-empty">Location search unavailable. Try again.</div>';
+    box.classList.add("show");
+  }
+}
+
+function renderRegistrationSuggestions(features) {
+  const box = document.getElementById("registrationLocationSuggestions");
+  if (!box) return;
+
+  registrationSuggestions = features || [];
+  registrationSelectedSuggestionIndex = -1;
+
+  if (!registrationSuggestions.length) {
+    box.innerHTML =
+      '<div class="location-suggestion-empty">No locations found. Try another spelling.</div>';
+    box.classList.add("show");
+    return;
+  }
+
+  box.innerHTML = registrationSuggestions.map((feature, index) => {
+    const props = feature.properties || {};
+    const title =
+      props.name ||
+      props.city ||
+      props.town ||
+      props.village ||
+      props.formatted ||
+      "Location";
+
+    return (
+      '<div class="location-suggestion-item" data-index="' + index +
+      '" role="option" aria-selected="false">' +
+        '<div class="location-suggestion-title">📍 ' +
+          escapeHTML(title) +
+        '</div>' +
+        '<div class="location-suggestion-subtitle">' +
+          escapeHTML(props.formatted || "") +
+        '</div>' +
+      '</div>'
+    );
+  }).join("");
+
+  box.classList.add("show");
+
+  box.querySelectorAll(".location-suggestion-item").forEach(item => {
+    item.addEventListener("mousedown", event => {
+      event.preventDefault();
+      selectRegistrationSuggestion(Number(item.dataset.index));
+    });
+  });
+}
+
+function selectRegistrationSuggestion(index) {
+  const feature = registrationSuggestions[index];
+  if (!feature) return;
+
+  const props = feature.properties || {};
+  const coordinates = feature.geometry?.coordinates;
+
+  if (!coordinates || coordinates.length < 2) {
+    setText("locationStatus", "Location coordinates unavailable.");
+    return;
+  }
+
+  const longitude = Number(coordinates[0]);
+  const latitude = Number(coordinates[1]);
+
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    setText("locationStatus", "Invalid location coordinates.");
+    return;
+  }
+
+  const locationInput = document.getElementById("location");
+  const latitudeInput = document.getElementById("latitude");
+  const longitudeInput = document.getElementById("longitude");
+
+  if (locationInput) {
+    locationInput.value =
+      props.formatted ||
+      props.name ||
+      props.city ||
+      props.town ||
+      props.village ||
+      "";
+  }
+
+  if (latitudeInput) latitudeInput.value = latitude;
+  if (longitudeInput) longitudeInput.value = longitude;
+
+  setText("locationStatus", "Location selected successfully. Coordinates added.");
+  hideRegistrationSuggestions();
+}
+
+function handleRegistrationLocationKeyboard(event) {
+  const box = document.getElementById("registrationLocationSuggestions");
+
+  if (
+    !box ||
+    !box.classList.contains("show") ||
+    !registrationSuggestions.length
+  ) {
+    return;
+  }
+
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    registrationSelectedSuggestionIndex = Math.min(
+      registrationSelectedSuggestionIndex + 1,
+      registrationSuggestions.length - 1
+    );
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    registrationSelectedSuggestionIndex = Math.max(
+      registrationSelectedSuggestionIndex - 1,
+      0
+    );
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    if (registrationSelectedSuggestionIndex >= 0) {
+      selectRegistrationSuggestion(registrationSelectedSuggestionIndex);
+    }
+  } else if (event.key === "Escape") {
+    hideRegistrationSuggestions();
+    return;
+  }
+
+  const items = box.querySelectorAll(".location-suggestion-item");
+  items.forEach((item, index) => {
+    const active = index === registrationSelectedSuggestionIndex;
+    item.classList.toggle("active", active);
+    item.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  items[registrationSelectedSuggestionIndex]?.scrollIntoView({
+    block: "nearest"
+  });
+}
+
+
+// ==========================================================
 // GEOAPIFY AUTOCOMPLETE STYLE
 // ==========================================================
 
@@ -713,6 +979,31 @@ function addAutocompleteStyles() {
     }
 
     #locationSuggestions.show {
+      display: block;
+    }
+
+    .registration-location-wrapper {
+      width: 100%;
+      min-width: 0;
+    }
+
+    #registrationLocationSuggestions {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      right: 0;
+      z-index: 999999;
+      background: #ffffff;
+      color: #1f2937;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      box-shadow: 0 12px 35px rgba(0,0,0,0.16);
+      max-height: 260px;
+      overflow-y: auto;
+      display: none;
+    }
+
+    #registrationLocationSuggestions.show {
       display: block;
     }
 
@@ -1239,6 +1530,20 @@ function setupEventListeners() {
   document.getElementById("locateBtn")
     ?.addEventListener("click", handleDonorLocation);
 
+  // Registration location autocomplete
+  const registrationLocationInput = document.getElementById("location");
+  registrationLocationInput?.addEventListener(
+    "input",
+    handleRegistrationLocationInput
+  );
+  registrationLocationInput?.addEventListener(
+    "keydown",
+    handleRegistrationLocationKeyboard
+  );
+  registrationLocationInput?.addEventListener("blur", () => {
+    setTimeout(hideRegistrationSuggestions, 180);
+  });
+
   // Blood search
   document.getElementById("searchBtn")
     ?.addEventListener("click", handleSearch);
@@ -1272,10 +1577,22 @@ function setupEventListeners() {
 
   // Hide suggestions if user clicks outside the search
   document.addEventListener("click", event => {
-    const wrapper = document.querySelector(".location-search-wrapper");
+    const mapWrapper = document.querySelector(
+      ".manual-location-controls .location-search-wrapper"
+    );
+    const registrationWrapper = document.querySelector(
+      ".registration-location-wrapper"
+    );
 
-    if (wrapper && !wrapper.contains(event.target)) {
+    if (mapWrapper && !mapWrapper.contains(event.target)) {
       hideLocationSuggestions();
+    }
+
+    if (
+      registrationWrapper &&
+      !registrationWrapper.contains(event.target)
+    ) {
+      hideRegistrationSuggestions();
     }
   });
 }

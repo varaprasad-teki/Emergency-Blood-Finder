@@ -26,7 +26,7 @@ let autocompleteController = null;
 let selectedSuggestionIndex = -1;
 let currentSuggestions = [];
 
-const MAX_DISTANCE_KM = 30;
+const MAX_DISTANCE_KM = 200;
 
 
 // ==========================================================

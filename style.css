@@ -703,3 +703,11 @@ textarea::placeholder {
     scroll-behavior: auto !important;
   }
 }
+
+#phoneError {
+  display: block;
+  min-height: 16px;
+  margin-top: 4px;
+  color: #b91c1c;
+  font-size: 12px;
+}

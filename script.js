@@ -1,103 +1,340 @@
-/* ==========================================================
-   LIFELINK AI — SUPABASE + GPS + GEOAPIFY AUTOCOMPLETE
-   ========================================================== */
+
+/* ==========================================
+   LIFELINK AI - MAIN SCRIPT
+   ========================================== */
 
 // 1. CONFIGURATION
 const SUPABASE_URL = "https://ynxfzuoittojnsynoihe.supabase.co";
 const SUPABASE_KEY = "sb_publishable_y1JiwGQ8_Q_2uh9uiyV8OQ_5IEUBzUx";
 const GEOAPIFY_API_KEY = "eeb20a42d82a430da9bba499d20aebfd";
 
-const supabaseClient = window.supabase.createClient(
-  SUPABASE_URL,
-  SUPABASE_KEY
-);
-
-// 2. GLOBAL VARIABLES
-let map = null;
-let markers = [];
-let userMarker = null;
-let userCoords = null;
-let donors = [];
-let emergencies = [];
-let selectedMapPlace = "";
-
-let autocompleteTimer = null;
-let autocompleteController = null;
-let selectedSuggestionIndex = -1;
-let currentSuggestions = [];
-
 const MAX_DISTANCE_KM = 200;
 
+const supabaseClient = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_ANON_KEY
+);
 
-// ==========================================================
-// HELPERS
-// ==========================================================
+/* ---------- GLOBAL VARIABLES ---------- */
 
-function escapeHTML(value = "") {
-  return String(value).replace(/[&<>"']/g, char => ({
+let donors = [];
+let emergencies = [];
+let map = null;
+let donorMarkers = [];
+let selectedRegistrationPlace = null;
+let selectedMapPlace = null;
+let userLatitude = null;
+let userLongitude = null;
+
+const $ = (id) => document.getElementById(id);
+
+
+/* ==========================================
+   HELPER FUNCTIONS
+   ========================================== */
+
+function showStatus(elementId, message, type = "info") {
+  const element = $(elementId);
+  if (!element) return;
+
+  element.textContent = message;
+  element.className = `status-message ${type}`;
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
-    "'": "&#39;"
-  }[char]));
+    "'": "&#039;"
+  })[char]);
 }
 
-function showMessage(message) {
-  alert(message);
+function calculateDistance(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) *
+    Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLon / 2) ** 2;
+
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function setText(id, value) {
-  const element = document.getElementById(id);
-  if (element) element.textContent = value;
+
+/* ==========================================
+   GEOAPIFY LOCATION FUNCTIONS
+   ========================================== */
+
+async function getLocationSuggestions(query) {
+  if (!query || query.trim().length < 2) return [];
+
+  const url = new URL(
+    "https://api.geoapify.com/v1/geocode/autocomplete"
+  );
+
+  url.searchParams.set("text", query);
+  url.searchParams.set("limit", "7");
+  url.searchParams.set("format", "json");
+  url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
+
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    throw new Error("Location search failed");
+  }
+
+  const data = await response.json();
+  return data.results || [];
 }
 
-function hasValidCoordinates(donor) {
+async function reverseGeocode(lat, lon) {
+  const url = new URL(
+    "https://api.geoapify.com/v1/geocode/reverse"
+  );
+
+  url.searchParams.set("lat", lat);
+  url.searchParams.set("lon", lon);
+  url.searchParams.set("format", "json");
+  url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
+
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    throw new Error("Unable to find location name");
+  }
+
+  const data = await response.json();
+  return data.results?.[0] || null;
+}
+
+function getPlaceName(place) {
   return (
-    donor.latitude !== null &&
-    donor.longitude !== null &&
-    donor.latitude !== undefined &&
-    donor.longitude !== undefined &&
-    Number.isFinite(Number(donor.latitude)) &&
-    Number.isFinite(Number(donor.longitude)) &&
-    Number(donor.latitude) >= -90 &&
-    Number(donor.latitude) <= 90 &&
-    Number(donor.longitude) >= -180 &&
-    Number(donor.longitude) <= 180
+    place.formatted ||
+    place.address_line1 ||
+    place.name ||
+    place.city ||
+    place.state ||
+    ""
   );
 }
 
 
-// ==========================================================
-// DATABASE
-// ==========================================================
+/* ==========================================
+   REGISTRATION LOCATION AUTOCOMPLETE
+   ========================================== */
+
+let registrationSearchTimer = null;
+
+function showRegistrationSuggestions(results) {
+  const container = $("registrationLocationSuggestions");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  if (!results.length) {
+    container.style.display = "none";
+    return;
+  }
+
+  results.forEach(place => {
+    const item = document.createElement("div");
+    item.className = "location-suggestion";
+    item.textContent = getPlaceName(place);
+
+    item.addEventListener("click", () => {
+      selectRegistrationPlace(place);
+    });
+
+    container.appendChild(item);
+  });
+
+  container.style.display = "block";
+}
+
+function selectRegistrationPlace(place) {
+  const locationInput = $("location");
+
+  if (!locationInput) return;
+
+  const lat = Number(place.lat);
+  const lon = Number(place.lon);
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
+  selectedRegistrationPlace = place;
+
+  locationInput.value = getPlaceName(place);
+
+  if ($("latitude")) $("latitude").value = lat;
+  if ($("longitude")) $("longitude").value = lon;
+
+  const container = $("registrationLocationSuggestions");
+  if (container) {
+    container.innerHTML = "";
+    container.style.display = "none";
+  }
+
+  showStatus(
+    "locationStatus",
+    "Location selected successfully.",
+    "success"
+  );
+}
+
+async function handleRegistrationLocationInput() {
+  const input = $("location");
+  if (!input) return;
+
+  selectedRegistrationPlace = null;
+
+  if ($("latitude")) $("latitude").value = "";
+  if ($("longitude")) $("longitude").value = "";
+
+  clearTimeout(registrationSearchTimer);
+
+  const query = input.value.trim();
+
+  if (query.length < 2) {
+    showRegistrationSuggestions([]);
+    return;
+  }
+
+  registrationSearchTimer = setTimeout(async () => {
+    try {
+      const results = await getLocationSuggestions(query);
+      showRegistrationSuggestions(results);
+    } catch (error) {
+      console.error("Registration autocomplete:", error);
+      showRegistrationSuggestions([]);
+    }
+  }, 350);
+}
+
+
+/* ==========================================
+   GPS LOCATION
+   ========================================== */
+
+function getUserLocation(callback, statusElement = "locationStatus") {
+  if (!navigator.geolocation) {
+    showStatus(
+      statusElement,
+      "Your browser does not support GPS location.",
+      "error"
+    );
+    return;
+  }
+
+  showStatus(statusElement, "Detecting your location...", "info");
+
+  navigator.geolocation.getCurrentPosition(
+    async position => {
+      const lat = position.coords.latitude;
+      const lon = position.coords.longitude;
+
+      userLatitude = lat;
+      userLongitude = lon;
+
+      try {
+        const place = await reverseGeocode(lat, lon);
+        const locationName = place ? getPlaceName(place) : "";
+
+        if (callback) {
+          callback(lat, lon, locationName);
+        }
+
+        showStatus(
+          statusElement,
+          locationName
+            ? `Location detected: ${locationName}`
+            : "GPS location detected.",
+          "success"
+        );
+      } catch (error) {
+        console.error(error);
+
+        if (callback) callback(lat, lon, "");
+
+        showStatus(
+          statusElement,
+          "GPS detected. Could not get location name.",
+          "info"
+        );
+      }
+    },
+    error => {
+      let message = "Unable to detect location.";
+
+      if (error.code === 1) {
+        message = "Please allow location permission in your browser.";
+      } else if (error.code === 2) {
+        message = "Location information is unavailable.";
+      } else if (error.code === 3) {
+        message = "Location request timed out. Please try again.";
+      }
+
+      showStatus(statusElement, message, "error");
+    },
+    {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 0
+    }
+  );
+}
+
+function handleRegistrationGPS() {
+  const button = $("locateBtn");
+  if (button) button.disabled = true;
+
+  getUserLocation((lat, lon, locationName) => {
+    if ($("latitude")) $("latitude").value = lat;
+    if ($("longitude")) $("longitude").value = lon;
+
+    if (locationName && $("location")) {
+      $("location").value = locationName;
+    }
+
+    selectedRegistrationPlace = {
+      lat,
+      lon,
+      formatted: locationName
+    };
+
+    if (button) button.disabled = false;
+  });
+
+  // Re-enable if GPS fails or times out.
+  setTimeout(() => {
+    if (button) button.disabled = false;
+  }, 16000);
+}
+
+
+/* ==========================================
+   SUPABASE - LOAD DATA
+   ========================================== */
 
 async function loadDonors() {
   const { data, error } = await supabaseClient
     .from("donors")
     .select("*")
-    .order("created_at", { ascending: false });
+    .eq("available", true);
 
   if (error) {
     console.error("Donor loading error:", error);
-    donors = [];
-    return [];
+    return;
   }
 
-  donors = (data || []).map(d => ({
-    id: d.id,
-    name: d.full_name,
-    phone: d.phone || "",
-    blood: d.blood_group,
-    location: [d.area, d.city].filter(Boolean).join(", "),
-    latitude: d.latitude,
-    longitude: d.longitude,
-    availability: d.available ? "available" : "unavailable",
-    lastDonationDate: d.last_donation_date,
-    createdAt: d.created_at
-  }));
+  donors = data || [];
 
-  return donors;
+  renderStats();
+  renderDonorMarkers();
 }
 
 async function loadEmergencies() {
@@ -108,1196 +345,636 @@ async function loadEmergencies() {
 
   if (error) {
     console.error("Emergency loading error:", error);
-    emergencies = [];
-    return [];
-  }
-
-  emergencies = (data || []).map(e => ({
-    id: e.id,
-    patient: e.patient_name,
-    bloodGroup: e.blood_group,
-    location: e.location,
-    note: e.notes || "",
-    createdAt: e.created_at
-  }));
-
-  return emergencies;
-}
-
-
-// ==========================================================
-// DASHBOARD
-// ==========================================================
-
-async function renderStats() {
-  const donorData = await loadDonors();
-  const emergencyData = await loadEmergencies();
-
-  setText("totalDonorsStat", donorData.length);
-  setText("dashboardDonors", donorData.length);
-  setText("dashboardRequests", emergencyData.length);
-  setText("dashboardAlerts", emergencyData.length);
-  setText("alertsStat", emergencyData.length);
-  setText("livesSavedStat", "—");
-
-  setText(
-    "dashboardNearby",
-    donorData.filter(d => d.availability === "available").length
-  );
-}
-
-
-// ==========================================================
-// EMERGENCY LIST
-// ==========================================================
-
-async function renderEmergencyList() {
-  const data = await loadEmergencies();
-  const list = document.getElementById("emergencyList");
-
-  if (!list) return;
-
-  if (!data.length) {
-    list.innerHTML = `
-      <div class="alert-item">
-        <strong>No emergency alerts</strong>
-        <p>No requests are currently listed.</p>
-      </div>`;
     return;
   }
 
-  list.innerHTML = data.slice(0, 4).map(e => `
-    <div class="alert-item">
-      <strong>${escapeHTML(e.patient)}</strong>
-      <p>
-        <strong>Blood:</strong> ${escapeHTML(e.bloodGroup)}
-        · <strong>Location:</strong> ${escapeHTML(e.location)}
-      </p>
-      <p>${escapeHTML(e.note)}</p>
-    </div>
-  `).join("");
+  emergencies = data || [];
+  renderEmergencyList();
 }
 
 
-// ==========================================================
-// DISTANCE
-// ==========================================================
+/* ==========================================
+   DASHBOARD STATISTICS
+   ========================================== */
 
-function getDistanceKm(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const rad = n => n * Math.PI / 180;
+function renderStats() {
+  const totalDonors = $("totalDonors");
+  const availableDonors = $("availableDonors");
+  const totalEmergencies = $("totalEmergencies");
 
-  const dLat = rad(lat2 - lat1);
-  const dLon = rad(lon2 - lon1);
-
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(rad(lat1)) *
-    Math.cos(rad(lat2)) *
-    Math.sin(dLon / 2) ** 2;
-
-  return R * 2 * Math.atan2(
-    Math.sqrt(a),
-    Math.sqrt(1 - a)
-  );
-}
-
-
-// ==========================================================
-// GPS
-// ==========================================================
-
-function getUserLocation(callback) {
-  if (!navigator.geolocation) {
-    showMessage("Location is not supported on this device.");
-    return;
+  if (totalDonors) {
+    totalDonors.textContent = donors.length;
   }
 
-  if (!window.isSecureContext) {
-    showMessage("Please open the website using HTTPS.");
-    return;
+  if (availableDonors) {
+    availableDonors.textContent =
+      donors.filter(donor => donor.available).length;
   }
 
-  navigator.geolocation.getCurrentPosition(
-    position => {
-      const coords = {
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        accuracy: position.coords.accuracy
-      };
-
-      if (coords.accuracy > 10000) {
-        const proceed = confirm(
-          `Your location is approximate (about ${(coords.accuracy / 1000).toFixed(1)} km). Continue?`
-        );
-
-        if (!proceed) {
-          setText("mapStatus", "Location accuracy is low. Search manually.");
-          setText("manualLocationStatus", "Enter your village or town below.");
-          return;
-        }
-      }
-
-      callback(coords);
-    },
-
-    error => {
-      console.error("Location error:", error);
-
-      let message = "Unable to detect your location.";
-
-      if (error.code === 1) {
-        message = "Location permission denied.";
-      } else if (error.code === 2) {
-        message = "Location unavailable. Enable location services.";
-      } else if (error.code === 3) {
-        message = "Location request timed out. Try again.";
-      }
-
-      showMessage(message);
-      setText("manualLocationStatus", "You can search your village or town instead.");
-    },
-
-    {
-      enableHighAccuracy: true,
-      timeout: 20000,
-      maximumAge: 0
-    }
-  );
+  if (totalEmergencies) {
+    totalEmergencies.textContent = emergencies.length;
+  }
 }
 
 
-// ==========================================================
-// DONOR LOCATION
-// ==========================================================
-
-function handleDonorLocation() {
-  const button = document.getElementById("locateBtn");
-  const status = document.getElementById("locationStatus");
-
-  if (button) button.disabled = true;
-  if (status) status.textContent = "Detecting your location...";
-
-  getUserLocation(coords => {
-    const latInput = document.getElementById("latitude");
-    const lonInput = document.getElementById("longitude");
-
-    if (latInput) latInput.value = coords.latitude;
-    if (lonInput) lonInput.value = coords.longitude;
-
-    if (status) {
-      status.textContent =
-        `Location detected (accuracy ~${Math.round(coords.accuracy)} m).`;
-    }
-
-    if (button) button.disabled = false;
-  });
-
-  setTimeout(() => {
-    if (button) button.disabled = false;
-  }, 21000);
-}
-
-
-// ==========================================================
-// DONOR REGISTRATION
-// ==========================================================
+/* ==========================================
+   DONOR REGISTRATION
+   ========================================== */
 
 async function handleRegistration(event) {
   event.preventDefault();
 
-  const name = document.getElementById("name").value.trim();
-  const age = Number(document.getElementById("age").value);
-  const blood = document.getElementById("bloodGroup").value;
-  const phone = document.getElementById("phone").value.trim();
-  const location = document.getElementById("location").value.trim();
-  const availability = document.getElementById("availability").value;
+  const name = $("name")?.value.trim();
+  const phone = $("phone")?.value.trim();
+  const bloodGroup = $("bloodGroup")?.value;
+  const location = $("location")?.value.trim();
 
-  const lastDays = Number(
-    document.getElementById("lastDonationDays").value
+  const latitude = parseFloat($("latitude")?.value);
+  const longitude = parseFloat($("longitude")?.value);
+
+  const available = $("availability")
+    ? $("availability").value === "available" ||
+      $("availability").checked === true
+    : true;
+
+  const lastDonationDays = Number(
+    $("lastDonationDays")?.value || 0
   );
 
-  const latitude = document.getElementById("latitude").value;
-  const longitude = document.getElementById("longitude").value;
-
-  if (!name || !blood || !phone || !location) {
-    showMessage("Please fill in all required donor details.");
+  if (!name || !phone || !bloodGroup || !location) {
+    alert("Please fill all required fields.");
     return;
   }
 
-  if (!Number.isFinite(age) || age < 18 || age > 65) {
-    showMessage("Donor age must be between 18 and 65 years.");
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    alert("Please select a location from suggestions or use Detect My Location.");
     return;
   }
 
-  if (!latitude || !longitude) {
-    showMessage("Please detect your location before registering.");
-    return;
-  }
+  const button = $("registerForm")?.querySelector(
+    'button[type="submit"]'
+  );
 
-  if (!Number.isFinite(lastDays) || lastDays < 0) {
-    showMessage("Please enter a valid last donation period.");
-    return;
-  }
+  if (button) button.disabled = true;
 
-  const lastDonationDate = new Date();
-  lastDonationDate.setDate(lastDonationDate.getDate() - lastDays);
+  const lastDonationDate = lastDonationDays > 0
+    ? new Date(
+        Date.now() - lastDonationDays * 86400000
+      ).toISOString().split("T")[0]
+    : null;
 
-  const payload = {
+  const donorData = {
     full_name: name,
-    phone: phone,
-    blood_group: blood,
+    phone,
+    blood_group: bloodGroup,
     city: location,
     area: null,
-    latitude: Number(latitude),
-    longitude: Number(longitude),
-    available: availability === "available",
-    last_donation_date: lastDonationDate.toISOString().slice(0, 10)
+    latitude,
+    longitude,
+    available,
+    last_donation_date: lastDonationDate
   };
-
-  const button = event.submitter;
-  if (button) button.disabled = true;
 
   const { error } = await supabaseClient
     .from("donors")
-    .insert(payload);
+    .insert([donorData]);
 
   if (button) button.disabled = false;
 
   if (error) {
     console.error("Registration error:", error);
-    showMessage("Registration failed: " + error.message);
+    alert("Registration failed: " + error.message);
     return;
   }
 
+  alert("Donor registered successfully!");
+
+  $("registerForm").reset();
+
+  if ($("latitude")) $("latitude").value = "";
+  if ($("longitude")) $("longitude").value = "";
+
+  selectedRegistrationPlace = null;
+
   await loadDonors();
-  await renderStats();
-
-  renderSearchResults(findDonorsByQuery({ blood }));
-  updateDonorMap();
-
-  event.target.reset();
-
-  setText("locationStatus", "Please detect your location before registering.");
-
-  showMessage("Donor registered successfully!");
 }
 
 
-// ==========================================================
-// DONOR SEARCH
-// ==========================================================
+/* ==========================================
+   DONOR SEARCH
+   ========================================== */
 
-function findDonorsByQuery(filters = {}) {
-  let results = donors.filter(d => {
-    const bloodMatch = !filters.blood || d.blood === filters.blood;
+async function searchDonors() {
+  const bloodGroup = $("searchBlood")?.value || "";
+  const location = $("searchLocation")?.value.trim().toLowerCase() || "";
 
-    const locationMatch =
-      !filters.location ||
-      (d.location || "").toLowerCase().includes(filters.location.toLowerCase());
+  let filtered = donors.filter(donor => donor.available);
 
-    const availableMatch =
-      !filters.availableOnly || d.availability === "available";
-
-    return bloodMatch && locationMatch && availableMatch;
-  });
-
-  if (filters.nearMe && filters.userCoords) {
-    results = results
-      .map(d => ({
-        ...d,
-        distanceKm: hasValidCoordinates(d)
-          ? getDistanceKm(
-              filters.userCoords.latitude,
-              filters.userCoords.longitude,
-              Number(d.latitude),
-              Number(d.longitude)
-            )
-          : Infinity
-      }))
-      .filter(d => d.distanceKm <= MAX_DISTANCE_KM)
-      .sort((a, b) => a.distanceKm - b.distanceKm);
+  if (bloodGroup && bloodGroup !== "all") {
+    filtered = filtered.filter(
+      donor => donor.blood_group === bloodGroup
+    );
   }
 
-  return results;
-}
+  if (location) {
+    filtered = filtered.filter(donor =>
+      String(donor.city || "").toLowerCase().includes(location) ||
+      String(donor.area || "").toLowerCase().includes(location)
+    );
+  }
 
-
-// ==========================================================
-// SEARCH RESULT DISPLAY
-// ==========================================================
-
-function setStatusBadge(status) {
-  return `
-    <span class="badge ${escapeHTML(status)}">
-      ${escapeHTML(status)}
-    </span>`;
+  renderSearchResults(filtered);
 }
 
 function renderSearchResults(results) {
-  const container = document.getElementById("result");
+  const container = $("result");
   if (!container) return;
 
+  container.innerHTML = "";
+
   if (!results.length) {
-    container.innerHTML = `
-      <div class="result-card">
-        <strong>No donors found</strong>
-        <div class="result-meta">
-          <span>Try another blood group or location.</span>
-        </div>
-      </div>`;
+    container.innerHTML = "<p>No matching donors found.</p>";
     return;
   }
 
-  container.innerHTML = results.map(d => `
-    <div class="result-card">
-      <strong>${escapeHTML(d.name)}</strong>
+  results.forEach(donor => {
+    const card = document.createElement("div");
+    card.className = "donor-card";
 
-      <div class="result-meta">
-        <span>${escapeHTML(d.blood)}</span>
-        <span>${escapeHTML(d.location || "Location unavailable")}</span>
-      </div>
+    card.innerHTML = `
+      <h3>${escapeHTML(donor.full_name)}</h3>
+      <p><strong>Blood Group:</strong> ${escapeHTML(donor.blood_group)}</p>
+      <p><strong>Location:</strong> ${escapeHTML(donor.city || donor.area || "Not provided")}</p>
+      <p><strong>Phone:</strong> ${escapeHTML(donor.phone || "Not provided")}</p>
+    `;
 
-      <div class="result-meta">
-        <span>
-          ${Number.isFinite(d.distanceKm)
-            ? d.distanceKm.toFixed(1) + " km away"
-            : "Distance unavailable"}
-        </span>
-      </div>
-
-      <div class="result-meta">
-        ${setStatusBadge(d.availability)}
-      </div>
-    </div>
-  `).join("");
-}
-
-async function handleSearch() {
-  await loadDonors();
-
-  const blood = document.getElementById("searchBlood").value;
-  const location = document.getElementById("searchLocation").value.trim();
-
-  const results = findDonorsByQuery({ blood, location });
-
-  renderSearchResults(results);
-
-  if (userCoords) updateDonorMap();
-}
-
-async function handleNearMe() {
-  const button = document.getElementById("nearMeBtn");
-  if (button) button.disabled = true;
-
-  getUserLocation(async coords => {
-    userCoords = coords;
-    selectedMapPlace = "";
-
-    await loadDonors();
-
-    const blood = document.getElementById("searchBlood").value;
-
-    const results = findDonorsByQuery({
-      blood,
-      nearMe: true,
-      userCoords: coords,
-      availableOnly: true
-    });
-
-    renderSearchResults(results);
-    updateDonorMap();
-
-    if (button) button.disabled = false;
+    container.appendChild(card);
   });
-
-  setTimeout(() => {
-    if (button) button.disabled = false;
-  }, 21000);
 }
 
 
-// ==========================================================
-// MAP INITIALIZATION
-// ==========================================================
+/* ==========================================
+   LEAFLET MAP
+   ========================================== */
 
 function initMap() {
-  const mapContainer = document.getElementById("map");
+  const mapElement = $("map");
+  if (!mapElement || typeof L === "undefined") return;
 
-  if (!mapContainer || !window.L) {
-    console.error("Leaflet map library not available.");
-    setText("mapStatus", "Map library could not be loaded.");
-    return;
+  if (map) {
+    map.remove();
+    map = null;
   }
 
-  if (map) return;
+  map = L.map("map").setView([17.6868, 83.2185], 10);
 
-  map = L.map("map").setView([17.6868, 83.2185], 11);
-
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    maxZoom: 19
-  }).addTo(map);
-
-  setText("mapStatus", "Map ready. Use GPS or search your village/town.");
+  L.tileLayer(
+    "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }
+  ).addTo(map);
 
   setTimeout(() => map.invalidateSize(), 300);
 }
 
-
-// ==========================================================
-// MAP MARKERS
-// ==========================================================
-
-function clearMarkers() {
-  if (!map) return;
-
-  markers.forEach(marker => map.removeLayer(marker));
-  markers = [];
+function clearDonorMarkers() {
+  donorMarkers.forEach(marker => map.removeLayer(marker));
+  donorMarkers = [];
 }
 
-function showUserLocation(coords, label = "Selected location") {
+function renderDonorMarkers() {
   if (!map) return;
 
-  const position = [coords.latitude, coords.longitude];
+  clearDonorMarkers();
 
-  if (userMarker) map.removeLayer(userMarker);
+  donors.forEach(donor => {
+    const lat = Number(donor.latitude);
+    const lon = Number(donor.longitude);
 
-  userMarker = L.circleMarker(position, {
-    radius: 9,
-    color: "#ffffff",
-    weight: 3,
-    fillColor: "#2563eb",
-    fillOpacity: 1
-  }).addTo(map);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
 
-  userMarker.bindPopup(escapeHTML(label));
-  map.setView(position, 13);
+    const marker = L.marker([lat, lon]).addTo(map);
+
+    marker.bindPopup(`
+      <strong>${escapeHTML(donor.full_name)}</strong><br>
+      Blood Group: ${escapeHTML(donor.blood_group)}<br>
+      Location: ${escapeHTML(donor.city || donor.area || "")}<br>
+      Phone: ${escapeHTML(donor.phone || "")}
+    `);
+
+    donorMarkers.push(marker);
+  });
 }
 
 
-// ==========================================================
-// NEAREST DONOR MAP
-// ==========================================================
+/* ==========================================
+   NEAREST DONOR SEARCH
+   ========================================== */
 
-function updateDonorMap() {
-  if (!map) return;
+function findNearbyDonors(lat, lon, bloodGroup = "") {
+  return donors
+    .filter(donor => {
+      if (!donor.available) return false;
 
-  clearMarkers();
+      if (bloodGroup && bloodGroup !== "all" &&
+          donor.blood_group !== bloodGroup) {
+        return false;
+      }
 
-  if (!userCoords) {
-    setText("mapStatus", "Use My Location or search your village/town.");
+      const donorLat = Number(donor.latitude);
+      const donorLon = Number(donor.longitude);
+
+      if (!Number.isFinite(donorLat) || !Number.isFinite(donorLon)) {
+        return false;
+      }
+
+      const distance = calculateDistance(
+        lat,
+        lon,
+        donorLat,
+        donorLon
+      );
+
+      return distance <= MAX_DISTANCE_KM;
+    })
+    .map(donor => ({
+      ...donor,
+      distance: calculateDistance(
+        lat,
+        lon,
+        Number(donor.latitude),
+        Number(donor.longitude)
+      )
+    }))
+    .sort((a, b) => a.distance - b.distance);
+}
+
+function showNearbyDonors(lat, lon) {
+  const bloodGroup = $("mapBloodGroup")?.value || "";
+  const nearby = findNearbyDonors(lat, lon, bloodGroup);
+
+  const container = $("nearbyDonorList");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  if (!nearby.length) {
+    container.innerHTML = "<p>No donors found within 200 km.</p>";
+    showStatus("mapStatus", "No nearby donors found.", "info");
     return;
   }
 
-  const selectedBlood =
-    document.getElementById("mapBloodGroup")?.value || "";
+  nearby.forEach(donor => {
+    const item = document.createElement("div");
+    item.className = "donor-card";
 
-  const nearby = donors
-    .filter(d =>
-      d.availability === "available" &&
-      (!selectedBlood || d.blood === selectedBlood) &&
-      hasValidCoordinates(d)
-    )
-    .map(d => ({
-      ...d,
-      distanceKm: getDistanceKm(
-        userCoords.latitude,
-        userCoords.longitude,
-        Number(d.latitude),
-        Number(d.longitude)
-      )
-    }))
-    .filter(d => d.distanceKm <= MAX_DISTANCE_KM)
-    .sort((a, b) => a.distanceKm - b.distanceKm);
+    item.innerHTML = `
+      <h3>${escapeHTML(donor.full_name)}</h3>
+      <p>Blood Group: ${escapeHTML(donor.blood_group)}</p>
+      <p>Location: ${escapeHTML(donor.city || donor.area || "")}</p>
+      <p>Distance: ${donor.distance.toFixed(1)} km</p>
+      <p>Phone: ${escapeHTML(donor.phone || "")}</p>
+    `;
 
-  showUserLocation(userCoords, selectedMapPlace || "Your current location");
-
-  nearby.forEach(d => {
-    const marker = L.circleMarker(
-      [Number(d.latitude), Number(d.longitude)],
-      {
-        radius: 8,
-        color: "#ffffff",
-        weight: 2,
-        fillColor: "#dc2626",
-        fillOpacity: 0.9
-      }
-    ).addTo(map);
-
-    marker.bindPopup(`
-      <strong>${escapeHTML(d.blood)} Donor</strong><br>
-      ${escapeHTML(d.location || "Area unavailable")}<br>
-      ${d.distanceKm.toFixed(1)} km away
-    `);
-
-    markers.push(marker);
+    container.appendChild(item);
   });
 
-  renderNearbyDonorList(nearby);
-
-  setText(
+  showStatus(
     "mapStatus",
-    nearby.length
-      ? `${nearby.length} available donor(s) found within ${MAX_DISTANCE_KM} km of ${selectedMapPlace || "your location"}.`
-      : `No available donors found within ${MAX_DISTANCE_KM} km of ${selectedMapPlace || "your location"}.`
+    `${nearby.length} nearby donors found.`,
+    "success"
+  );
+}
+
+function handleMapGPS() {
+  getUserLocation((lat, lon) => {
+    if (map) {
+      map.setView([lat, lon], 13);
+      L.marker([lat, lon])
+        .addTo(map)
+        .bindPopup("Your Location")
+        .openPopup();
+    }
+
+    showNearbyDonors(lat, lon);
+  }, "mapStatus");
+}
+
+
+/* ==========================================
+   MAP LOCATION AUTOCOMPLETE
+   ========================================== */
+
+let mapSearchTimer = null;
+
+function showMapSuggestions(results) {
+  const container = $("locationSuggestions");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  if (!results.length) {
+    container.style.display = "none";
+    return;
+  }
+
+  results.forEach(place => {
+    const item = document.createElement("div");
+    item.className = "location-suggestion";
+    item.textContent = getPlaceName(place);
+
+    item.addEventListener("click", () => {
+      selectMapPlace(place);
+    });
+
+    container.appendChild(item);
+  });
+
+  container.style.display = "block";
+}
+
+function selectMapPlace(place) {
+  const input = $("manualLocationInput");
+  if (!input) return;
+
+  const lat = Number(place.lat);
+  const lon = Number(place.lon);
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
+  selectedMapPlace = place;
+  input.value = getPlaceName(place);
+
+  const container = $("locationSuggestions");
+  if (container) {
+    container.innerHTML = "";
+    container.style.display = "none";
+  }
+
+  if (map) {
+    map.setView([lat, lon], 13);
+
+    L.marker([lat, lon])
+      .addTo(map)
+      .bindPopup(getPlaceName(place))
+      .openPopup();
+  }
+
+  showNearbyDonors(lat, lon);
+
+  showStatus(
+    "manualLocationStatus",
+    "Location selected successfully.",
+    "success"
+  );
+}
+
+async function handleMapLocationInput() {
+  const input = $("manualLocationInput");
+  if (!input) return;
+
+  selectedMapPlace = null;
+  clearTimeout(mapSearchTimer);
+
+  const query = input.value.trim();
+
+  if (query.length < 2) {
+    showMapSuggestions([]);
+    return;
+  }
+
+  mapSearchTimer = setTimeout(async () => {
+    try {
+      const results = await getLocationSuggestions(query);
+      showMapSuggestions(results);
+    } catch (error) {
+      console.error("Map autocomplete:", error);
+      showMapSuggestions([]);
+    }
+  }, 350);
+}
+
+function searchMapLocation() {
+  if (selectedMapPlace) {
+    selectMapPlace(selectedMapPlace);
+    return;
+  }
+
+  const input = $("manualLocationInput");
+  if (!input || !input.value.trim()) {
+    showStatus("manualLocationStatus", "Enter a location first.", "error");
+    return;
+  }
+
+  showStatus(
+    "manualLocationStatus",
+    "Please select a location from the suggestions.",
+    "info"
   );
 }
 
 
-// ==========================================================
-// NEARBY DONOR LIST
-// ==========================================================
-
-function renderNearbyDonorList(results) {
-  const container = document.getElementById("nearbyDonorList");
-  if (!container) return;
-
-  if (!results.length) {
-    container.innerHTML = `
-      <div class="result-card">
-        <strong>No nearby donors found</strong>
-        <p>Try another blood group or search a different area.</p>
-      </div>`;
-    return;
-  }
-
-  container.innerHTML = results.map(d => `
-    <div class="result-card">
-      <strong>${escapeHTML(d.blood)} donor</strong>
-
-      <div class="result-meta">
-        <span>${escapeHTML(d.location || "Area unavailable")}</span>
-        <span>${d.distanceKm.toFixed(1)} km away</span>
-      </div>
-
-      <div class="result-meta">
-        ${setStatusBadge(d.availability)}
-      </div>
-    </div>
-  `).join("");
-}
-
-
-// ==========================================================
-// GEOAPIFY AUTOCOMPLETE STYLE
-// ==========================================================
-
-function addAutocompleteStyles() {
-  if (document.getElementById("lifeLinkAutocompleteStyles")) return;
-
-  const style = document.createElement("style");
-  style.id = "lifeLinkAutocompleteStyles";
-
-  style.textContent = `
-    .location-search-wrapper {
-      position: relative;
-      flex: 1;
-      min-width: 200px;
-    }
-
-    #locationSuggestions {
-      position: absolute;
-      top: calc(100% + 6px);
-      left: 0;
-      right: 0;
-      z-index: 99999;
-      background: #ffffff;
-      color: #1f2937;
-      border: 1px solid #e5e7eb;
-      border-radius: 12px;
-      box-shadow: 0 12px 35px rgba(0,0,0,0.16);
-      max-height: 320px;
-      overflow-y: auto;
-      display: none;
-    }
-
-    #locationSuggestions.show {
-      display: block;
-    }
-
-    .location-suggestion-item {
-      padding: 12px 14px;
-      cursor: pointer;
-      border-bottom: 1px solid #f0f0f0;
-      font-size: 14px;
-      line-height: 1.45;
-    }
-
-    .location-suggestion-item:last-child {
-      border-bottom: none;
-    }
-
-    .location-suggestion-item:hover,
-    .location-suggestion-item.active {
-      background: #f3f6ff;
-    }
-
-    .location-suggestion-title {
-      font-weight: 700;
-      color: #111827;
-      margin-bottom: 3px;
-    }
-
-    .location-suggestion-subtitle {
-      font-size: 12px;
-      color: #6b7280;
-    }
-
-    .location-suggestion-icon {
-      margin-right: 8px;
-    }
-
-    .location-suggestion-empty {
-      padding: 14px;
-      color: #6b7280;
-      font-size: 13px;
-    }
-
-    .manual-location-controls {
-      align-items: flex-start;
-    }
-
-    @media (max-width: 600px) {
-      .location-search-wrapper {
-        width: 100%;
-      }
-    }
-  `;
-
-  document.head.appendChild(style);
-}
-
-
-// ==========================================================
-// GEOAPIFY AUTOCOMPLETE
-// ==========================================================
-
-function hideLocationSuggestions() {
-  const box = document.getElementById("locationSuggestions");
-  if (!box) return;
-
-  box.classList.remove("show");
-  box.innerHTML = "";
-  currentSuggestions = [];
-  selectedSuggestionIndex = -1;
-}
-
-function renderLocationSuggestions(features) {
-  const box = document.getElementById("locationSuggestions");
-  if (!box) return;
-
-  currentSuggestions = features || [];
-  selectedSuggestionIndex = -1;
-
-  if (!features || !features.length) {
-    box.innerHTML = `
-      <div class="location-suggestion-empty">
-        No locations found. Try another spelling.
-      </div>`;
-    box.classList.add("show");
-    return;
-  }
-
-  box.innerHTML = features.map((feature, index) => {
-    const props = feature.properties || {};
-    const title =
-      props.name ||
-      props.city ||
-      props.town ||
-      props.village ||
-      props.suburb ||
-      props.formatted ||
-      "Location";
-
-    const subtitle = props.formatted || "";
-
-    return `
-      <div
-        class="location-suggestion-item"
-        data-index="${index}"
-        role="option"
-        aria-selected="false"
-      >
-        <div class="location-suggestion-title">
-          <span class="location-suggestion-icon">📍</span>
-          ${escapeHTML(title)}
-        </div>
-        <div class="location-suggestion-subtitle">
-          ${escapeHTML(subtitle)}
-        </div>
-      </div>
-    `;
-  }).join("");
-
-  box.classList.add("show");
-
-  box.querySelectorAll(".location-suggestion-item").forEach(item => {
-    item.addEventListener("mousedown", event => {
-      // mousedown prevents input blur before suggestion selection
-      event.preventDefault();
-
-      const index = Number(item.dataset.index);
-      selectLocationSuggestion(index);
-    });
-  });
-}
-
-async function fetchLocationSuggestions(query) {
-  if (autocompleteController) {
-    autocompleteController.abort();
-  }
-
-  autocompleteController = new AbortController();
-
-  const box = document.getElementById("locationSuggestions");
-
-  if (box) {
-    box.innerHTML = `
-      <div class="location-suggestion-empty">
-        Searching locations...
-      </div>`;
-    box.classList.add("show");
-  }
-
-  try {
-    const url = new URL("https://api.geoapify.com/v1/geocode/autocomplete");
-
-    url.searchParams.set("text", query);
-    url.searchParams.set("limit", "8");
-    url.searchParams.set("format", "geojson");
-    url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
-
-    const response = await fetch(url.toString(), {
-      signal: autocompleteController.signal
-    });
-
-    if (!response.ok) {
-      throw new Error(`Location API error (${response.status})`);
-    }
-
-    const data = await response.json();
-
-    renderLocationSuggestions(data.features || []);
-
-  } catch (error) {
-    if (error.name === "AbortError") return;
-
-    console.error("Autocomplete error:", error);
-
-    if (box) {
-      box.innerHTML = `
-        <div class="location-suggestion-empty">
-          Location search unavailable. Please try again.
-        </div>`;
-      box.classList.add("show");
-    }
-  }
-}
-
-function handleAutocompleteInput() {
-  const input = document.getElementById("manualLocationInput");
-  if (!input) return;
-
-  const query = input.value.trim();
-
-  hideLocationSuggestions();
-
-  if (autocompleteTimer) clearTimeout(autocompleteTimer);
-
-  if (query.length < 2) return;
-
-  autocompleteTimer = setTimeout(() => {
-    fetchLocationSuggestions(query);
-  }, 350);
-}
-
-
-// ==========================================================
-// SELECT A LOCATION SUGGESTION
-// ==========================================================
-
-async function selectLocationSuggestion(index) {
-  const feature = currentSuggestions[index];
-  if (!feature) return;
-
-  const props = feature.properties || {};
-  const coordsArray = feature.geometry?.coordinates;
-
-  if (!coordsArray || coordsArray.length < 2) {
-    setText("manualLocationStatus", "Location coordinates unavailable.");
-    return;
-  }
-
-  // GeoJSON coordinates are [longitude, latitude]
-  const coords = {
-    longitude: Number(coordsArray[0]),
-    latitude: Number(coordsArray[1])
-  };
-
-  if (
-    !Number.isFinite(coords.latitude) ||
-    !Number.isFinite(coords.longitude)
-  ) {
-    setText("manualLocationStatus", "Invalid coordinates for this location.");
-    return;
-  }
-
-  const input = document.getElementById("manualLocationInput");
-
-  if (input) {
-    input.value = props.formatted || props.name || "";
-  }
-
-  selectedMapPlace =
-    props.formatted ||
-    props.name ||
-    "Selected location";
-
-  userCoords = coords;
-
-  hideLocationSuggestions();
-
-  setText("manualLocationStatus", "Selected: " + selectedMapPlace);
-  setText("mapStatus", "Loading donors around selected location...");
-
-  await loadDonors();
-  updateDonorMap();
-
-  if (map) {
-    map.setView([coords.latitude, coords.longitude], 14);
-    setTimeout(() => map.invalidateSize(), 250);
-  }
-}
-
-
-// ==========================================================
-// SEARCH LOCATION BUTTON (SELECTED/ENTERED LOCATION)
-// ==========================================================
-
-async function handleManualLocationSearch() {
-  const input = document.getElementById("manualLocationInput");
-  const button = document.getElementById("manualLocationBtn");
-  const status = document.getElementById("manualLocationStatus");
-
-  const query = input?.value.trim();
-
-  if (!query) {
-    if (status) status.textContent = "Please enter a village, town or city name.";
-    input?.focus();
-    return;
-  }
-
-  if (button) button.disabled = true;
-
-  if (status) status.textContent = "Searching for location...";
-
-  try {
-    // Search Geoapify for the typed location
-    const url = new URL("https://api.geoapify.com/v1/geocode/search");
-
-    url.searchParams.set("text", query);
-    url.searchParams.set("limit", "1");
-    url.searchParams.set("format", "geojson");
-    url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
-
-    const response = await fetch(url.toString());
-
-    if (!response.ok) {
-      throw new Error("Location search service unavailable.");
-    }
-
-    const data = await response.json();
-    const feature = data.features?.[0];
-
-    if (!feature) {
-      if (status) {
-        status.textContent = "Location not found. Try a different spelling.";
-      }
-      return;
-    }
-
-    await selectLocationSuggestionDirect(feature);
-
-  } catch (error) {
-    console.error("Manual location search error:", error);
-
-    if (status) {
-      status.textContent = error.message || "Search failed. Please try again.";
-    }
-
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-async function selectLocationSuggestionDirect(feature) {
-  const props = feature.properties || {};
-  const coordsArray = feature.geometry?.coordinates;
-
-  if (!coordsArray || coordsArray.length < 2) {
-    setText("manualLocationStatus", "Location coordinates unavailable.");
-    return;
-  }
-
-  const coords = {
-    longitude: Number(coordsArray[0]),
-    latitude: Number(coordsArray[1])
-  };
-
-  if (
-    !Number.isFinite(coords.latitude) ||
-    !Number.isFinite(coords.longitude)
-  ) {
-    setText("manualLocationStatus", "Invalid location coordinates.");
-    return;
-  }
-
-  userCoords = coords;
-
-  selectedMapPlace = props.formatted || props.name || "Selected location";
-
-  hideLocationSuggestions();
-
-  setText("manualLocationStatus", "Selected: " + selectedMapPlace);
-  setText("mapStatus", "Finding available donors nearby...");
-
-  await loadDonors();
-  updateDonorMap();
-
-  if (map) {
-    map.setView([coords.latitude, coords.longitude], 14);
-    setTimeout(() => map.invalidateSize(), 250);
-  }
-}
-
-
-// ==========================================================
-// AUTOCOMPLETE KEYBOARD NAVIGATION
-// ==========================================================
-
-function handleLocationKeyboard(event) {
-  const box = document.getElementById("locationSuggestions");
-
-  if (!box || !box.classList.contains("show") || !currentSuggestions.length) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      handleManualLocationSearch();
-    }
-    return;
-  }
-
-  if (event.key === "ArrowDown") {
-    event.preventDefault();
-
-    selectedSuggestionIndex = Math.min(
-      selectedSuggestionIndex + 1,
-      currentSuggestions.length - 1
-    );
-
-    updateSuggestionHighlight();
-  }
-
-  if (event.key === "ArrowUp") {
-    event.preventDefault();
-
-    selectedSuggestionIndex = Math.max(
-      selectedSuggestionIndex - 1,
-      0
-    );
-
-    updateSuggestionHighlight();
-  }
-
-  if (event.key === "Enter") {
-    event.preventDefault();
-
-    if (selectedSuggestionIndex >= 0) {
-      selectLocationSuggestion(selectedSuggestionIndex);
-    } else {
-      handleManualLocationSearch();
-    }
-  }
-
-  if (event.key === "Escape") {
-    hideLocationSuggestions();
-  }
-}
-
-function updateSuggestionHighlight() {
-  const items = document.querySelectorAll(".location-suggestion-item");
-
-  items.forEach((item, index) => {
-    const active = index === selectedSuggestionIndex;
-
-    item.classList.toggle("active", active);
-    item.setAttribute("aria-selected", active ? "true" : "false");
-  });
-
-  const activeItem = items[selectedSuggestionIndex];
-
-  if (activeItem) {
-    activeItem.scrollIntoView({ block: "nearest" });
-  }
-}
-
-
-// ==========================================================
-// MAP GPS BUTTON
-// ==========================================================
-
-async function handleMapLocation() {
-  const button = document.getElementById("mapLocateBtn");
-
-  if (button) button.disabled = true;
-
-  setText("mapStatus", "Detecting your current location...");
-
-  getUserLocation(async coords => {
-    userCoords = coords;
-    selectedMapPlace = "";
-
-    const input = document.getElementById("manualLocationInput");
-    if (input) input.value = "";
-
-    hideLocationSuggestions();
-
-    await loadDonors();
-    updateDonorMap();
-
-    setText(
-      "manualLocationStatus",
-      "GPS location selected. You can also search a village/town."
-    );
-
-    if (button) button.disabled = false;
-  });
-
-  setTimeout(() => {
-    if (button) button.disabled = false;
-  }, 21000);
-}
-
-
-// ==========================================================
-// EMERGENCY REQUEST
-// ==========================================================
+/* ==========================================
+   EMERGENCY REQUESTS
+   ========================================== */
 
 async function handleEmergencyRequest(event) {
   event.preventDefault();
 
-  const emergency = {
-    patient_name: document.getElementById("requesterName").value.trim(),
-    blood_group: document.getElementById("requestBloodGroup").value,
-    location: document.getElementById("requestLocation").value.trim(),
-    notes: document.getElementById("requestNotes").value.trim() ||
-      "Immediate support required"
-  };
+  const patientName = $("requesterName")?.value.trim();
+  const bloodGroup = $("requestBloodGroup")?.value;
+  const location = $("requestLocation")?.value.trim();
+  const notes = $("requestNotes")?.value.trim() || "";
 
-  if (
-    !emergency.patient_name ||
-    !emergency.blood_group ||
-    !emergency.location
-  ) {
-    showMessage("Please complete all emergency request details.");
+  if (!patientName || !bloodGroup || !location) {
+    alert("Please fill all required emergency details.");
     return;
   }
 
-  const button = event.submitter;
-  if (button) button.disabled = true;
+  const emergencyData = {
+    patient_name: patientName,
+    blood_group: bloodGroup,
+    location,
+    notes
+  };
 
   const { error } = await supabaseClient
     .from("emergency_requests")
-    .insert(emergency);
-
-  if (button) button.disabled = false;
+    .insert([emergencyData]);
 
   if (error) {
     console.error("Emergency request error:", error);
-    showMessage("Emergency request failed: " + error.message);
+    alert("Request failed: " + error.message);
     return;
   }
 
-  await renderEmergencyList();
-  await renderStats();
+  alert("Emergency request submitted successfully!");
 
-  event.target.reset();
+  $("emergencyForm").reset();
 
-  showMessage("Emergency request submitted successfully!");
+  await loadEmergencies();
+}
+
+function renderEmergencyList() {
+  const container = $("emergencyList");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  if (!emergencies.length) {
+    container.innerHTML = "<p>No emergency requests currently.</p>";
+    return;
+  }
+
+  emergencies.forEach(request => {
+    const item = document.createElement("div");
+    item.className = "emergency-card";
+
+    item.innerHTML = `
+      <h3>${escapeHTML(request.patient_name)}</h3>
+      <p>Blood Group: ${escapeHTML(request.blood_group)}</p>
+      <p>Location: ${escapeHTML(request.location)}</p>
+      <p>${escapeHTML(request.notes || "")}</p>
+    `;
+
+    container.appendChild(item);
+  });
 }
 
 
-// ==========================================================
-// EVENT LISTENERS
-// ==========================================================
+/* ==========================================
+   EVENT LISTENERS
+   ========================================== */
 
 function setupEventListeners() {
-  // Donor form
-  document.getElementById("registerForm")
-    ?.addEventListener("submit", handleRegistration);
 
-  document.getElementById("locateBtn")
-    ?.addEventListener("click", handleDonorLocation);
+  // Registration form
+  $("registerForm")?.addEventListener(
+    "submit",
+    handleRegistration
+  );
 
-  // Blood search
-  document.getElementById("searchBtn")
-    ?.addEventListener("click", handleSearch);
+  $("locateBtn")?.addEventListener(
+    "click",
+    handleRegistrationGPS
+  );
 
-  document.getElementById("nearMeBtn")
-    ?.addEventListener("click", handleNearMe);
+  $("location")?.addEventListener(
+    "input",
+    handleRegistrationLocationInput
+  );
 
-  // Map filters
-  document.getElementById("mapBloodGroup")
-    ?.addEventListener("change", updateDonorMap);
+  // Donor search
+  $("searchBtn")?.addEventListener(
+    "click",
+    searchDonors
+  );
 
-  document.getElementById("mapLocateBtn")
-    ?.addEventListener("click", handleMapLocation);
+  $("searchLocation")?.addEventListener(
+    "keydown",
+    event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        searchDonors();
+      }
+    }
+  );
 
-  // Location autocomplete
-  const locationInput = document.getElementById("manualLocationInput");
+  // Map GPS
+  $("nearMeBtn")?.addEventListener(
+    "click",
+    handleMapGPS
+  );
 
-  locationInput?.addEventListener("input", handleAutocompleteInput);
-  locationInput?.addEventListener("keydown", handleLocationKeyboard);
+  $("mapLocateBtn")?.addEventListener(
+    "click",
+    handleMapGPS
+  );
 
-  locationInput?.addEventListener("blur", () => {
-    setTimeout(hideLocationSuggestions, 180);
-  });
+  // Map autocomplete
+  $("manualLocationInput")?.addEventListener(
+    "input",
+    handleMapLocationInput
+  );
 
-  document.getElementById("manualLocationBtn")
-    ?.addEventListener("click", handleManualLocationSearch);
+  $("manualLocationBtn")?.addEventListener(
+    "click",
+    searchMapLocation
+  );
 
-  // Emergency
-  document.getElementById("emergencyForm")
-    ?.addEventListener("submit", handleEmergencyRequest);
+  $("manualLocationInput")?.addEventListener(
+    "keydown",
+    event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        searchMapLocation();
+      }
+    }
+  );
 
-  // Hide suggestions if user clicks outside the search
+  $("mapBloodGroup")?.addEventListener(
+    "change",
+    () => {
+      if (selectedMapPlace) {
+        const lat = Number(selectedMapPlace.lat);
+        const lon = Number(selectedMapPlace.lon);
+        showNearbyDonors(lat, lon);
+      }
+    }
+  );
+
+  // Emergency form
+  $("emergencyForm")?.addEventListener(
+    "submit",
+    handleEmergencyRequest
+  );
+
+  // Close autocomplete when clicking outside
   document.addEventListener("click", event => {
-    const wrapper = document.querySelector(".location-search-wrapper");
+    if (
+      !$("location")?.contains(event.target) &&
+      !$("registrationLocationSuggestions")?.contains(event.target)
+    ) {
+      if ($("registrationLocationSuggestions")) {
+        $("registrationLocationSuggestions").style.display = "none";
+      }
+    }
 
-    if (wrapper && !wrapper.contains(event.target)) {
-      hideLocationSuggestions();
+    if (
+      !$("manualLocationInput")?.contains(event.target) &&
+      !$("locationSuggestions")?.contains(event.target)
+    ) {
+      if ($("locationSuggestions")) {
+        $("locationSuggestions").style.display = "none";
+      }
     }
   });
 }
 
 
-// ==========================================================
-// INITIALIZE APP
-// ==========================================================
+/* ==========================================
+   INITIALIZE LIFELINK AI
+   ========================================== */
 
 async function initializeLifeLink() {
-  addAutocompleteStyles();
-  initMap();
-  setupEventListeners();
+  try {
+    initMap();
+    setupEventListeners();
 
-  await renderStats();
-  await renderEmergencyList();
+    await Promise.all([
+      loadDonors(),
+      loadEmergencies()
+    ]);
 
-  if (map) {
-    setTimeout(() => map.invalidateSize(), 500);
+    console.log("LifeLink AI initialized successfully.");
+  } catch (error) {
+    console.error("LifeLink initialization error:", error);
   }
-
-  console.log("LifeLink AI initialized successfully.");
 }
 
-document.addEventListener("DOMContentLoaded", initializeLifeLink);
+document.addEventListener(
+  "DOMContentLoaded",
+  initializeLifeLink
+);

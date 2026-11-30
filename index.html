@@ -209,15 +209,21 @@
             </div>
 
             <div class="input-row">
-              <label>
-                Phone
-                <input
-                  type="tel"
-                  id="phone"
-                  placeholder="Phone number"
-                  required
-                />
-              </label>
+        <label>
+  Phone
+  <input
+    type="tel"
+    id="phone"
+    placeholder="10-digit phone number"
+    inputmode="numeric"
+    pattern="[0-9]{10}"
+    minlength="10"
+    maxlength="10"
+    title="Enter exactly 10 digits"
+    required
+  />
+  <small id="phoneError" class="field-error" aria-live="polite"></small>
+</label>
 
               <label>
                 Last donation (days ago)

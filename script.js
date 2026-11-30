@@ -366,13 +366,27 @@ async function handleRegistration(event) {
     document.getElementById("lastDonationDays").value
   );
 
-  const latitude = document.getElementById("latitude").value;
+   const latitude = document.getElementById("latitude").value;
   const longitude = document.getElementById("longitude").value;
 
-  if (!name || !blood || !phone || !location) {
+  if (!name || !blood || !location) {
     showMessage("Please fill in all required donor details.");
     return;
   }
+
+  if (!phone) {
+    setText("phoneError", "Phone number is required.");
+    document.getElementById("phone")?.focus();
+    return;
+  }
+
+  if (!/^\d{10}$/.test(phone)) {
+    setText("phoneError", "Enter exactly 10 digits.");
+    document.getElementById("phone")?.focus();
+    return;
+  }
+
+  setText("phoneError", "");
 
   if (!Number.isFinite(age) || age < 18 || age > 65) {
     showMessage("Donor age must be between 18 and 65 years.");
@@ -386,6 +400,24 @@ async function handleRegistration(event) {
 
   if (!Number.isFinite(lastDays) || lastDays < 0) {
     showMessage("Please enter a valid last donation period.");
+    return;
+  }
+
+  const { data: existingPhone, error: phoneCheckError } = await supabaseClient
+    .from("donors")
+    .select("id")
+    .eq("phone", phone)
+    .maybeSingle();
+
+  if (phoneCheckError) {
+    console.error("Phone number check error:", phoneCheckError);
+    setText("phoneError", "Could not verify this phone number. Please try again.");
+    return;
+  }
+
+  if (existingPhone) {
+    setText("phoneError", "This phone number is already registered.");
+    document.getElementById("phone")?.focus();
     return;
   }
 
@@ -403,7 +435,6 @@ async function handleRegistration(event) {
     available: availability === "available",
     last_donation_date: lastDonationDate.toISOString().slice(0, 10)
   };
-
   const button = event.submitter;
   if (button) button.disabled = true;
 
@@ -1529,6 +1560,17 @@ function setupEventListeners() {
 
   document.getElementById("locateBtn")
     ?.addEventListener("click", handleDonorLocation);
+  
+   const phoneInput = document.getElementById("phone");
+phoneInput?.addEventListener("input", () => {
+  phoneInput.value = phoneInput.value.replace(/\D/g, "").slice(0, 10);
+  setText(
+    "phoneError",
+    phoneInput.value.length > 0 && phoneInput.value.length < 10
+      ? "Enter all 10 digits."
+      : ""
+  );
+});
 
   // Registration location autocomplete
   const registrationLocationInput = document.getElementById("location");

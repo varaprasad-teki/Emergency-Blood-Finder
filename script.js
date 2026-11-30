@@ -5,6 +5,7 @@
 // 1. SUPABASE CONFIGURATION
 const SUPABASE_URL = "https://ynxfzuoittojnsynoihe.supabase.co";
 const SUPABASE_KEY = "sb_publishable_y1JiwGQ8_Q_2uh9uiyV8OQ_5IEUBzUx";
+const GEOAPIFY_API_KEY = "eeb20a42d82a430da9bba499d20aebfd";
 
 const supabaseClient = window.supabase.createClient(
   SUPABASE_URL,
